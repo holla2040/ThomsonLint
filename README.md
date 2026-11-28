@@ -393,6 +393,17 @@ cd ThomsonLint
 python tools/run_review.py
 ```
 
+#### In case of design run errors
+
+If you see this message in the Claude CLI history:
+```
+⏺ Background command "Wait for the Fusion latch to clear" failed with exit code 1
+```
+
+This is a known bug with Fusion. There should be no visible dialog anywhere, but
+double check that there isn't, click into the Fusion window and press Escape once,
+then reply `done` in the Claude CLI. it (Claude) will then continue with the review.
+
 ### Step 4: Provide Additional Context (if asked)
 
 Claude may ask for:
