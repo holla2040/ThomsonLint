@@ -122,6 +122,12 @@ class FakeBridge:
     def read_all(self, entity, obj=None):
         return self.rows.get(entity, [])
 
+    def read(self, entity, obj=None):
+        # One page of canned rows (in mm), then empty — as Fusion paginates.
+        offset = ((obj or {}).get("pagination") or {}).get("offset", 0)
+        items = self.rows.get(entity, []) if offset == 0 else []
+        return {"coordinate_unit": "mm", "items": items}
+
     def execute_script(self, _src):
         return {"success": True}
 
