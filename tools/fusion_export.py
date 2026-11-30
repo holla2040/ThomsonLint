@@ -276,6 +276,39 @@ def r4(v: float) -> float:
     return round(v + 0.0, 4)
 
 
+# Fusion returns geometry in the design's *grid* unit and names it in each
+# response's ``coordinate_unit`` (verified live: GRID MM/MIL/INCH/MIC ->
+# "mm"/"mil"/"inch"/"mic"). Every ``_mm`` field this tool writes depends on
+# normalising here — a mil-grid design otherwise exports mils labelled mm.
+UNIT_TO_MM = {"mm": 1.0, "mil": 0.0254, "inch": 25.4, "mic": 0.001}
+
+# Row keys that carry a length. Angles, layers, ids and counts are left alone.
+LENGTH_KEYS = frozenset({
+    "x", "y", "x1", "y1", "x2", "y2", "xc", "yc",
+    "width", "radius", "drill", "diameter", "isolate",
+    "dx", "dy", "length", "spacing",
+})
+
+
+def rows_to_mm(rows: list[dict], unit: str | None) -> list[dict]:
+    """Convert the length fields of ``rows`` from ``unit`` to millimetres, in place."""
+    if unit is None or unit == "mm":
+        return rows
+    try:
+        factor = UNIT_TO_MM[unit]
+    except KeyError:
+        raise CaptureError(
+            f"Fusion reported coordinate_unit {unit!r}, which this tool does not "
+            f"know how to convert to mm (known: {', '.join(UNIT_TO_MM)})"
+        ) from None
+    for row in rows:
+        for key in LENGTH_KEYS & row.keys():
+            v = row[key]
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                row[key] = v * factor
+    return rows
+
+
 # ---------------------------------------------------------------------------
 # Capture
 # ---------------------------------------------------------------------------
@@ -296,8 +329,24 @@ class Exporter:
 
     # -- plumbing ----------------------------------------------------------
 
-    def _read(self, entity: str, obj: dict | None = None) -> list[dict]:
-        return self.bridge.read_all(entity, obj)
+    def _read(self, entity: str, obj: dict | None = None, page: int = 1000) -> list[dict]:
+        """Read every row of an entity, with lengths normalised to mm.
+
+        Paginates like ``FusionBridge.read_all`` but keeps each batch's
+        ``coordinate_unit`` (which follows the design's grid setting).
+        """
+        items: list[dict] = []
+        offset = 0
+        for _ in range(100):  # runaway guard
+            o = dict(obj or {})
+            o["pagination"] = {"limit": page, "offset": offset}
+            resp = self.bridge.read(entity, o)
+            batch = resp.get("items", [])
+            if not batch:
+                break
+            items.extend(rows_to_mm(batch, resp.get("coordinate_unit")))
+            offset += len(batch)
+        return items
 
     def _dispatch(self, command: str) -> None:
         result = self.bridge.run_eagle(command)

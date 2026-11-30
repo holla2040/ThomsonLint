@@ -199,6 +199,14 @@ must cite it when present.
   (`FusionBridge.read_all` / steinmetz `electronics_read` both do).
 - Every response carries `coordinate_unit` (mm here). Units follow the
   document grid unit — check it per capture rather than assuming mm.
+  **Handled since 2026-11-30:** `fusion_export.py` converts every length
+  field to mm per read batch (`rows_to_mm`, `Exporter._read`). Before that
+  fix a mil-grid design exported mils labelled `_mm` (a 46 × 52 mm board
+  read as "1811 × 2047"; PR #16 report). Verified live: GRID MM / MIL /
+  INCH / MIC report `"mm"` / `"mil"` / `"inch"` / `"mic"`; schematic and
+  board keep separate grids; mm- and mil-grid captures of the same design
+  are now identical. The endpoint's per-class schemas tag length properties
+  `unit: "document_grid_unit"` and offer no request-level output unit.
 - `electronics.Schematic` — alone — uses camelCase `objectId`; every other
   entity, `electronics.Board` included, uses snake_case `object_id`. Field
   selection must match (`{"fields": ["object_id"]}` errors on Schematic;
