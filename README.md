@@ -404,6 +404,31 @@ This is a known bug with Fusion. There should be no visible dialog anywhere, but
 double check that there isn't, click into the Fusion window and press Escape once,
 then reply `done` in the Claude CLI. it (Claude) will then continue with the review.
 
+
+If leaving Fusion running for quite some time, it seems that the MCP server stops
+responding:
+```
+⏺ I stopped at Step 0 because I couldn't capture the design from Fusion. exports/ is empty apart from .gitkeep, so there's nothing to review yet.
+
+  What I found:
+  - Fusion (PID 75064) is listening on 127.0.0.1:27182, so the MCP server is turned on.
+  - It drops every request without answering. fusion_bridge.py ping failed with "Remote end closed connection without response", and with "Connection reset by peer" when run outside the sandbox. A plain curl to the endpoint got an empty reply too.
+  - So the sandbox isn't the cause: Fusion's MCP server accepts the connection and then closes it. This usually means it's in a bad state or busy.
+
+  Ways forward, pick one:
+  1. Fix the Fusion endpoint, then I'll capture.
+     - Make sure the design is open in an Electronics editor and nothing modal is open; press Escape in the Fusion window once.
+     - Turn off and back on Preferences → General → API → "Fusion MCP Server", or restart Fusion.
+     - Tell me when that's done and I'll run python3 tools/fusion_export.py all.
+  2. Export by hand (ULP). In each editor (schematic, then board) run RUN fusion-electronics-all.ulp and put the outputs in exports/<design>/. A flat exports/ also works.
+  3. Use an earlier capture. There's an untracked exports_OLD/ with folders OLD01–OLD17. If one of them holds a current capture of this design, tell me which and I'll copy it into exports/<design>/ and review that.
+
+  One more thing: there's no .venv in the repo, so I'm using the system Python (3.14.7 at /usr/local/bin/python3). If you'd rather I run from a venv, say so and I'll create one with requirements.txt before the capture.
+```
+
+Double check that the MCP server is enabled, then shutdown Fusion, restart it and
+load your design. THEN run the `ping ` from [Reading from Fusion Electronics](#reading-from-fusion-electronics).
+
 ### Step 4: Provide Additional Context (if asked)
 
 Claude may ask for:
