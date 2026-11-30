@@ -202,11 +202,59 @@ def test_classification_and_nets():
     kx.NET_CLASS_PATTERNS.clear()
 
 
+# Geometry: a 20x10 board with a 2 mm notch in the top edge (x 8..12), a pad
+# 0.5 mm below the notch floor, a via, a THT hole and a footprint keepout.
+GEOMETRY_PCB = """\
+(kicad_pcb
+  (version 20260206) (generator "pcbnew") (generator_version "10.0")
+  (gr_line (start 0 0) (end 8 0) (layer "Edge.Cuts"))
+  (gr_line (start 8 0) (end 8 2) (layer "Edge.Cuts"))
+  (gr_line (start 8 2) (end 12 2) (layer "Edge.Cuts"))
+  (gr_line (start 12 2) (end 12 0) (layer "Edge.Cuts"))
+  (gr_line (start 12 0) (end 20 0) (layer "Edge.Cuts"))
+  (gr_line (start 20 0) (end 20 10) (layer "Edge.Cuts"))
+  (gr_arc (start 20 10) (mid 19.4142 11.4142) (end 18 12) (layer "Edge.Cuts"))
+  (gr_line (start 18 12) (end 0 12) (layer "Edge.Cuts"))
+  (gr_line (start 0 12) (end 0 0) (layer "Edge.Cuts"))
+  (footprint "R_0603" (layer "F.Cu") (at 10 5 0)
+    (property "Reference" "R1")
+    (pad "1" smd rect (at 10 3 0) (size 1 1) (net "A"))
+    (pad "2" thru_hole circle (at 10 8 0) (size 1.6 1.6) (drill 0.8) (net "B")))
+  (footprint "ANT" (layer "F.Cu") (at 4 6 0)
+    (property "Reference" "ANT1")
+    (zone (layer "F.Cu") (keepout (tracks not_allowed) (copperpour not_allowed))
+      (polygon (pts (xy 2 4) (xy 6 4) (xy 6 8) (xy 2 8)))))
+  (via (at 15 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "A"))
+)
+"""
+
+
+def test_geometry():
+    print("Geometry (edge distance from pads, holes, keepouts):")
+    bd = _parse(GEOMETRY_PCB)
+    edges = {e["ref"]: e for e in kx.compute_edge_distances(bd["footprints"], bd["board_outline"])}
+    d = edges.get("R1", {}).get("min_distance_mm")
+    check(d == 0.5, f"pad edge 0.5 mm below the notch, got {d}")
+    check(edges.get("R1", {}).get("nearest_pad") == "1", "nearest pad is R1.1")
+    brd = kx.build_board_json(bd)
+    holes = brd["board"]["holes"]
+    check(sorted(h["kind"] for h in holes) == ["pth", "via"], f"one via and one PTH hole, got {holes}")
+    pad = brd["components"][0]["pads"][0]
+    check(pad["size_mm"] == [1.0, 1.0] and pad["shape"] == "rect", f"pad size and shape exported, got {pad}")
+    ko = [p for p in brd["board"]["polygons"] if p.get("footprint") == "ANT1"]
+    check(len(ko) == 1 and ko[0]["keepout"].get("tracks") == "not_allowed" and len(ko[0]["outline_mm"]) == 4,
+          f"footprint keepout with outline and rules, got {ko}")
+    arc = kx._arc_points((20, 10), (19.4142, 11.4142), (18, 12), steps=4)
+    check(abs(arc[2][0] - 19.4142) < 1e-3 and abs(arc[2][1] - 11.4142) < 1e-3,
+          f"arc polyline passes the mid point, got {arc[2]}")
+
+
 def main():
     test_kicad9()
     test_kicad10()
     test_pad_transform()
     test_classification_and_nets()
+    test_geometry()
     print()
     if _failures:
         print(f"FAILED ({len(_failures)} check(s))")

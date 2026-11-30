@@ -50,10 +50,10 @@ Opens an interactive HTML report at `exports/MyProject-review.html` with triage 
 
 | Section | Contents |
 |---------|----------|
-| `components` | Reference, package, position (mm), rotation, side (top/bottom), pad coordinates |
-| `board` | Outline dimensions, copper layers, zone fills |
+| `components` | Reference, package, position (mm), rotation, side (top/bottom), pads with coordinates, type, shape, size, angle and drill |
+| `board` | Outline dimensions, copper layers, `holes` (every via with net, size, drill and layers; every plated/non-plated pad hole), `polygons` (zones and rule areas with net, layers, name, defined outline, keepout rules, owning footprint) |
 | `signals` | Per-net trace length, width range, via count, segment count. Full trace segments for clock/differential/high-speed nets |
-| `analysis` | Decoupling proximity (IC power pin to nearest cap, pad-to-pad), component-to-edge distances, ground plane layers |
+| `analysis` | Decoupling proximity (IC power pin to nearest cap, pad-to-pad), component-to-edge distances (pad copper to the nearest Edge.Cuts segment, following notches and arcs), ground plane layers |
 
 ### Signal Classification
 

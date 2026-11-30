@@ -762,17 +762,23 @@ def _extract_footprints(sexpr, name_to_id=None):
             pad_name = pad_node[1]
             pad_type = pad_node[2]  # smd, thru_hole, np_thru_hole, connect
 
-            pad_x, pad_y, _ = get_at(pad_node)
+            pad_shape = pad_node[3]  # rect, roundrect, circle, oval, trapezoid, custom
+            # Pad angle in the file is absolute (footprint rotation included).
+            pad_x, pad_y, pad_rot = get_at(pad_node)
+            size_node = find_one(pad_node, 'size')
+            pad_w = _to_float(size_node[1]) if size_node and len(size_node) > 2 else 0.0
+            pad_h = _to_float(size_node[2]) if size_node and len(size_node) > 2 else 0.0
 
             # Get net assignment (handles both KiCad 9 and KiCad 10 formats).
             pad_net_node = find_one(pad_node, 'net')
             pad_net_id, pad_net_name = _resolve_net(pad_net_node, name_to_id or {})
 
-            # Get drill size for THT pads
+            # Get drill size for THT pads: (drill 1) or (drill oval 1.2 0.8)
             drill = 0.0
             drill_node = find_one(pad_node, 'drill')
             if drill_node and len(drill_node) >= 2:
-                drill = _to_float(drill_node[1])
+                drill = _to_float(drill_node[2] if drill_node[1] == 'oval' and len(drill_node) > 2
+                                  else drill_node[1])
 
             # Compute absolute pad position
             abs_x, abs_y = _pad_absolute_position(x, y, rot, fp_layer, pad_x, pad_y)
@@ -785,6 +791,10 @@ def _extract_footprints(sexpr, name_to_id=None):
                 'net_id': pad_net_id,
                 'net_name': pad_net_name,
                 'drill': drill,
+                'shape': pad_shape,
+                'size_mm': [round(pad_w, 4), round(pad_h, 4)],
+                'angle': round(pad_rot, 1),
+                'corners': _pad_corners(abs_x, abs_y, pad_w, pad_h, pad_rot),
             })
 
         # Package name from lib footprint
@@ -819,6 +829,46 @@ def _pad_absolute_position(fp_x, fp_y, fp_rot, fp_layer, pad_rx, pad_ry):
     abs_x = fp_x + pad_rx * cos_r + pad_ry * sin_r
     abs_y = fp_y - pad_rx * sin_r + pad_ry * cos_r
     return abs_x, abs_y
+
+
+def _pad_corners(cx, cy, w, h, angle):
+    """Corners of the pad's bounding rectangle in board coordinates (same
+    rotation sense as _pad_absolute_position).  Round and oval pads are
+    treated as their rectangle -- conservative for edge distances."""
+    rad = math.radians(angle)
+    c, s = math.cos(rad), math.sin(rad)
+    out = []
+    for dx, dy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)):
+        out.append((cx + dx * c + dy * s, cy - dx * s + dy * c))
+    return out
+
+
+def _point_segment_distance(p, a, b):
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    ll = dx * dx + dy * dy
+    t = 0.0 if ll == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / ll))
+    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
+
+
+def _arc_points(start, mid, end, steps=16):
+    """Polyline through a three-point arc (falls back to the 3 points if
+    they are collinear)."""
+    (x1, y1), (x2, y2), (x3, y3) = start, mid, end
+    d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
+    if abs(d) < 1e-9:
+        return [start, mid, end]
+    ux = ((x1 ** 2 + y1 ** 2) * (y2 - y3) + (x2 ** 2 + y2 ** 2) * (y3 - y1) + (x3 ** 2 + y3 ** 2) * (y1 - y2)) / d
+    uy = ((x1 ** 2 + y1 ** 2) * (x3 - x2) + (x2 ** 2 + y2 ** 2) * (x1 - x3) + (x3 ** 2 + y3 ** 2) * (x2 - x1)) / d
+    r = math.hypot(x1 - ux, y1 - uy)
+    a1, a2, a3 = (math.atan2(y - uy, x - ux) for x, y in (start, mid, end))
+    # sweep from a1 to a3 through a2
+    sweep = (a3 - a1) % (2 * math.pi)
+    if (a2 - a1) % (2 * math.pi) > sweep:
+        sweep -= 2 * math.pi
+    return [(ux + r * math.cos(a1 + sweep * i / steps), uy + r * math.sin(a1 + sweep * i / steps))
+            for i in range(steps + 1)]
 
 
 def _extract_segments(sexpr, name_to_id=None):
@@ -863,7 +913,7 @@ def _extract_vias(sexpr, name_to_id=None):
         drill_node = find_one(node, 'drill')
         drill = _to_float(drill_node[1]) if drill_node and len(drill_node) > 1 else 0.25
         net_node = find_one(node, 'net')
-        net_id, _ = _resolve_net(net_node, name_to_id or {})
+        net_id, net_name = _resolve_net(net_node, name_to_id or {})
         layers_node = find_one(node, 'layers')
         layers = [layers_node[i] for i in range(1, len(layers_node))] if layers_node else []
 
@@ -873,17 +923,26 @@ def _extract_vias(sexpr, name_to_id=None):
             'size': size,
             'drill': drill,
             'net_id': net_id,
+            'net_name': net_name,
             'layers': layers,
         })
     return vias
 
 
 def _extract_zones(sexpr, name_to_id=None):
-    """Extract copper zones/fills."""
+    """Extract copper zones and rule areas (keepouts), including those owned
+    by footprints (e.g. an antenna's keepout).  The outline is the zone's
+    defined polygon, not the filled copper; KiCad stores it in board
+    coordinates even inside footprints."""
     zones = []
+    nodes = []
     for node in sexpr:
-        if not isinstance(node, list) or not node or node[0] != 'zone':
-            continue
+        if isinstance(node, list) and node and node[0] == 'zone':
+            nodes.append((node, None))
+        elif isinstance(node, list) and node and node[0] == 'footprint':
+            ref = get_property(node, 'Reference')
+            nodes.extend((z, ref) for z in find_all(node, 'zone'))
+    for node, owner in nodes:
         net_node = find_one(node, 'net')
         net_id, resolved_name = _resolve_net(net_node, name_to_id or {})
         net_name_node = find_one(node, 'net_name')
@@ -898,17 +957,48 @@ def _extract_zones(sexpr, name_to_id=None):
         elif layer_node and len(layer_node) > 1:
             zone_layers = [layer_node[1]]
 
-        zones.append({
+        outline = []
+        poly = find_one(node, 'polygon')
+        pts_node = find_one(poly, 'pts') if poly else None
+        for p in (pts_node or [])[1:]:
+            if isinstance(p, list) and p and p[0] == 'xy' and len(p) >= 3:
+                outline.append([round(_to_float(p[1]), 4), round(_to_float(p[2]), 4)])
+            elif isinstance(p, list) and p and p[0] == 'arc':
+                s, m, e = (find_one(p, k) for k in ('start', 'mid', 'end'))
+                if s and m and e:
+                    outline += [[round(x, 4), round(y, 4)] for x, y in _arc_points(
+                        (_to_float(s[1]), _to_float(s[2])), (_to_float(m[1]), _to_float(m[2])),
+                        (_to_float(e[1]), _to_float(e[2])), steps=8)]
+        name_node = find_one(node, 'name')
+        keepout_node = find_one(node, 'keepout')
+        zone = {
             'net_id': net_id,
             'net_name': net_name,
             'layers': zone_layers,
-        })
+            'name': name_node[1] if name_node and len(name_node) > 1 else '',
+            'outline_mm': outline,
+        }
+        if keepout_node:
+            zone['keepout'] = {k[0]: k[1] for k in keepout_node[1:] if isinstance(k, list) and len(k) > 1}
+        if owner:
+            zone['footprint'] = owner
+        zones.append(zone)
     return zones
 
 
 def _extract_board_outline(sexpr):
-    """Extract board outline from Edge.Cuts graphic elements."""
+    """Extract board outline from Edge.Cuts graphic elements.
+
+    Besides the bounding box, 'segments' holds the outline (and cut-outs) as
+    straight segments -- arcs and circles approximated by polylines -- so
+    edge distances follow notches and rounded corners.
+    """
     vertices = []
+    segments = []
+
+    def polyline(pts, closed=False):
+        for a, b in zip(pts, pts[1:] + (pts[:1] if closed else [])):
+            segments.append((a, b))
 
     for node in sexpr:
         if not isinstance(node, list) or not node:
@@ -924,6 +1014,7 @@ def _extract_board_outline(sexpr):
             end = get_end(node)
             if start and end:
                 vertices.extend([start, end])
+                polyline([start, (end[0], start[1]), end, (start[0], end[1])], closed=True)
         elif tag == 'gr_line':
             start = get_start(node)
             end = get_end(node)
@@ -931,6 +1022,8 @@ def _extract_board_outline(sexpr):
                 vertices.append(start)
             if end:
                 vertices.append(end)
+            if start and end:
+                segments.append((start, end))
         elif tag == 'gr_circle':
             center = find_one(node, 'center')
             end_pt = get_end(node)
@@ -939,6 +1032,8 @@ def _extract_board_outline(sexpr):
                 ex, ey = end_pt
                 r = math.sqrt((ex - cx) ** 2 + (ey - cy) ** 2)
                 vertices.extend([(cx - r, cy - r), (cx + r, cy + r)])
+                polyline([(cx + r * math.cos(2 * math.pi * i / 32), cy + r * math.sin(2 * math.pi * i / 32))
+                          for i in range(32)], closed=True)
         elif tag == 'gr_arc':
             start = get_start(node)
             mid = find_one(node, 'mid')
@@ -949,6 +1044,15 @@ def _extract_board_outline(sexpr):
                 vertices.append((_to_float(mid[1]), _to_float(mid[2])))
             if end_pt:
                 vertices.append(end_pt)
+            if start and end_pt and mid and len(mid) >= 3:
+                polyline(_arc_points(start, (_to_float(mid[1]), _to_float(mid[2])), end_pt))
+        elif tag == 'gr_poly':
+            pts_node = find_one(node, 'pts')
+            pts = [(_to_float(p[1]), _to_float(p[2])) for p in (pts_node or [])[1:]
+                   if isinstance(p, list) and p and p[0] == 'xy' and len(p) >= 3]
+            vertices.extend(pts)
+            if len(pts) > 1:
+                polyline(pts, closed=True)
 
     if not vertices:
         return None
@@ -960,6 +1064,7 @@ def _extract_board_outline(sexpr):
         'x2': max(xs), 'y2': max(ys),
         'width_mm': round(max(xs) - min(xs), 4),
         'height_mm': round(max(ys) - min(ys), 4),
+        'segments': segments,
     }
 
 
@@ -1023,20 +1128,38 @@ def compute_decoupling_proximity(footprints, ic_refs=None):
 
 
 def compute_edge_distances(footprints, outline):
-    """Find components within 3mm of board edge."""
+    """Find components within 3mm of the board edge.
+
+    Measured from the copper of each pad (its bounding rectangle) to the
+    nearest Edge.Cuts segment, so notches, rounded corners and cut-outs
+    count; footprints without pads fall back to their origin.  A pad that
+    overlaps the edge reports 0.
+    """
     if not outline:
         return []
+    segs = outline.get('segments') or []
+    if not segs:   # bounding box only
+        x1, y1, x2, y2 = outline['x1'], outline['y1'], outline['x2'], outline['y2']
+        segs = [((x1, y1), (x2, y1)), ((x2, y1), (x2, y2)), ((x2, y2), (x1, y2)), ((x1, y2), (x1, y1))]
     results = []
-    x1, y1, x2, y2 = outline['x1'], outline['y1'], outline['x2'], outline['y2']
     for fp in footprints:
-        ex, ey = fp['x_mm'], fp['y_mm']
-        d_left = ex - x1
-        d_right = x2 - ex
-        d_top = ey - y1
-        d_bottom = y2 - ey
-        min_dist = min(d_left, d_right, d_top, d_bottom)
-        if min_dist < 3.0:
-            results.append({'ref': fp['ref'], 'min_distance_mm': round(min_dist, 4)})
+        best, best_pad = None, None
+        for pad in fp['pads'] or [{'name': None, 'corners': [(fp['x_mm'], fp['y_mm'])]}]:
+            corners = pad.get('corners') or [(pad['x_mm'], pad['y_mm'])]
+            for a, b in segs:
+                # nearest of: pad corners to the segment, segment ends to the pad
+                d = min(_point_segment_distance(p, a, b) for p in corners)
+                if len(corners) == 4:
+                    for q in (a, b):
+                        d = min(d, min(_point_segment_distance(q, corners[i], corners[(i + 1) % 4])
+                                       for i in range(4)))
+                if best is None or d < best:
+                    best, best_pad = d, pad['name']
+        if best is not None and best < 3.0:
+            entry = {'ref': fp['ref'], 'min_distance_mm': round(best, 4)}
+            if best_pad is not None:
+                entry['nearest_pad'] = best_pad
+            results.append(entry)
     return results
 
 
@@ -1213,7 +1336,10 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
                     'interface': guess_diff_interface(net_name),
                 })
             if len(pin_list) == 1:
-                analysis['single_pin_nets'].append(net_name)
+                # KiCad names every unconnected pad's net "unconnected-(REF-PadN)";
+                # those are intentional, not dangling nets.
+                if not net_name.startswith('unconnected-('):
+                    analysis['single_pin_nets'].append(net_name)
             if (has_input and not has_driver and not has_power and not has_passive
                     and not is_pwr and not is_gnd):
                 for p in pin_list:
@@ -1238,7 +1364,9 @@ def build_board_json(board_data, ic_refs=None):
     # Components
     components = []
     for fp in footprints:
-        pad_list = [{'name': p['name'], 'x_mm': p['x_mm'], 'y_mm': p['y_mm']} for p in fp['pads']]
+        pad_list = [{'name': p['name'], 'x_mm': p['x_mm'], 'y_mm': p['y_mm'], 'type': p['type'],
+                     'shape': p['shape'], 'size_mm': p['size_mm'], 'angle': p['angle'],
+                     **({'drill_mm': p['drill']} if p['drill'] else {})} for p in fp['pads']]
         components.append({
             'ref': fp['ref'],
             'package': fp['package'],
@@ -1262,9 +1390,18 @@ def build_board_json(board_data, ic_refs=None):
         },
         'layers_used': [{'number': l['number'], 'name': l['name']} for l in layers],
         'layer_count': len(layers),
-        'holes': [],  # TODO: could aggregate via/tht drill holes
+        # Every drilled hole: vias, then plated and non-plated pad holes.
+        'holes': (
+            [{'kind': 'via', 'x_mm': v['x_mm'], 'y_mm': v['y_mm'], 'drill_mm': v['drill'],
+              'size_mm': v['size'], 'net': v.get('net_name', ''), 'layers': v['layers']} for v in vias]
+            + [{'kind': 'npth' if p['type'] == 'np_thru_hole' else 'pth', 'ref': fp['ref'], 'pad': p['name'],
+                'x_mm': p['x_mm'], 'y_mm': p['y_mm'], 'drill_mm': p['drill'], 'net': p['net_name']}
+               for fp in footprints for p in fp['pads'] if p['drill']]),
         'polygons': [
-            {'signal': z['net_name'], 'layers': z['layers']}
+            {'signal': z['net_name'], 'layers': z['layers'], 'name': z.get('name', ''),
+             'outline_mm': z.get('outline_mm', []),
+             **({'keepout': z['keepout']} if 'keepout' in z else {}),
+             **({'footprint': z['footprint']} if 'footprint' in z else {})}
             for z in zones
         ],
     }
