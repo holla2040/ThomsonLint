@@ -10,9 +10,11 @@ Usage:
 """
 
 import argparse
+import fnmatch
 import json
 import math
 import os
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -191,8 +193,20 @@ def _get_scalar(node, tag):
 # Signal Classification Helpers (ported from fusion-electronics-export.ulp)
 # ============================================================================
 
+# Net names driven by schematic power symbols (#PWR...), filled by
+# parse_schematic().  A power symbol makes a net a supply whatever its name.
+POWER_SYMBOL_NETS = set()
+
+# Rail names that encode the voltage with P as decimal point (V3P3, V1P8).
+_RAIL_P_RE = re.compile(r'(^|[^A-Z0-9])V\d+P\d+')
+
+
 def is_power_net(name):
     upper = name.upper()
+    if name in POWER_SYMBOL_NETS or name.lstrip('/') in POWER_SYMBOL_NETS:
+        return not is_ground_net(name)
+    if _RAIL_P_RE.search(upper):
+        return True
     # Substring patterns (matches inside larger names like VIN_RAW, +12V_OUT).
     for pat in ('VCC', 'VDD', 'VBUS', 'VIN', 'VOUT', 'VBAT', 'VSYS',
                 'VPLUS', 'VAUX', 'VPP', 'VANALOG',
@@ -268,6 +282,9 @@ def guess_voltage(name):
     if '-5V' in upper: return "-5V"
     if '-12V' in upper: return "-12V"
     if '-15V' in upper: return "-15V"
+    if _RAIL_P_RE.search(upper):
+        m = re.search(r'V(\d+)P(\d+)', upper)
+        return f"{int(m.group(1))}.{m.group(2)}V"
     # Numeric-encoded positive rails. Higher voltages are tested before lower
     # ones so that e.g. '+15V' isn't shadowed by the '5V' substring check.
     if '48V' in upper or 'POE' in upper: return "48V"
@@ -296,7 +313,13 @@ def classify_component(ref, desc=""):
     if ref[:2] == 'SW': return "switch"
     if ref[:2] == 'BT': return "battery"
     if ref[:2] == 'MH': return "mounting_hole"
+    if ref[:3] == 'ANT' or ref[:2] == 'AE': return "antenna"
+    upper_desc = desc.upper() if desc else ""
+    for kw in ('MCU', 'MICROCONTROLLER', 'MODULE', 'FPGA', 'TRANSCEIVER'):
+        if kw in upper_desc:
+            return "IC"
     first = ref[0]
+    if first == 'H' and ref[1:].isdigit(): return "mounting_hole"
     if first == 'U': return "IC"
     if first == 'C': return "capacitor"
     if first == 'R': return "resistor"
@@ -351,6 +374,22 @@ PIN_DIR_MAP = {
 # Project File Reader
 # ============================================================================
 
+NET_CLASS_PATTERNS = []  # [(pattern, class_name)] from the .kicad_pro
+
+
+def net_class_for(net_name, net_class_map):
+    """Net class of a net: explicit assignment first, then the first matching
+    wildcard pattern (KiCad matches local nets with and without the leading
+    sheet path '/'), else Default."""
+    for key in (net_name, '/' + net_name):
+        if key in net_class_map:
+            return net_class_map[key]
+    for pattern, cls in NET_CLASS_PATTERNS:
+        if fnmatch.fnmatchcase(net_name, pattern) or fnmatch.fnmatchcase('/' + net_name, pattern):
+            return cls
+    return 'Default'
+
+
 def read_kicad_project(pro_path):
     """Read .kicad_pro JSON file. Returns (net_class_map, net_classes, project_meta)."""
     with open(pro_path, 'r', encoding='utf-8') as f:
@@ -368,6 +407,12 @@ def read_kicad_project(pro_path):
     for net_name, class_list in (net_settings.get('netclass_assignments') or {}).items():
         if class_list:
             net_class_map[net_name] = class_list[0]
+
+    # Wildcard patterns (KiCad 7+): [{"netclass": ..., "pattern": ...}]
+    NET_CLASS_PATTERNS.clear()
+    for entry in net_settings.get('netclass_patterns') or []:
+        if entry.get('netclass') and entry.get('pattern'):
+            NET_CLASS_PATTERNS.append((entry['pattern'], entry['netclass']))
 
     # project metadata from text_variables
     meta = {}
@@ -449,8 +494,12 @@ def parse_schematic(sch_path, project_dir=None, project_name=""):
                             continue
                         ref = ref_node[1]
 
-                        # Skip power symbols
+                        # Skip power symbols, but remember the nets they drive
                         if ref.startswith('#'):
+                            if ref.startswith('#PWR'):
+                                pval = get_property(node, 'Value')
+                                if pval:
+                                    POWER_SYMBOL_NETS.add(pval)
                             continue
                         if on_board == 'no':
                             continue
@@ -530,6 +579,16 @@ def parse_schematic(sch_path, project_dir=None, project_name=""):
         if comp['ref'] not in seen_refs:
             seen_refs.add(comp['ref'])
             unique_components.append(comp)
+
+    # Refine the reference-based class with the symbol's pin count: designs
+    # outside the U-for-IC convention (e.g. D1 for a radio module) otherwise
+    # miss every IC rule, and pinless symbols (PCB, logo) are not parts.
+    for comp in unique_components:
+        npins = len(lib_pin_types.get(comp['lib_id']) or {})
+        if npins == 0 and comp['type'] in ('other', 'unknown', 'inductor', 'diode'):
+            comp['type'] = 'non_electrical'
+        elif npins >= 10 and comp['type'] in ('diode', 'inductor', 'other', 'unknown'):
+            comp['type'] = 'IC'
 
     # Count sheets: root + sub-sheets
     sheet_count = 1 + len(sheet_uuids)
@@ -746,15 +805,19 @@ def _extract_footprints(sexpr, name_to_id=None):
 
 
 def _pad_absolute_position(fp_x, fp_y, fp_rot, fp_layer, pad_rx, pad_ry):
-    """Compute absolute board position of a pad given footprint transform."""
-    rx, ry = pad_rx, pad_ry
-    if 'B.Cu' in fp_layer:
-        rx = -rx  # mirror X for back-side footprints
+    """Compute absolute board position of a pad given footprint transform.
+
+    KiCad's board Y axis points down and footprint rotation is counter-
+    clockwise as seen on screen, so the rotation matrix is the transpose of
+    the usual Y-up form.  Back-side footprints need no extra mirroring:
+    KiCad stores the pad offsets of a flipped footprint already mirrored.
+    fp_layer is kept for API compatibility.
+    """
     rad = math.radians(fp_rot)
     cos_r = math.cos(rad)
     sin_r = math.sin(rad)
-    abs_x = fp_x + rx * cos_r - ry * sin_r
-    abs_y = fp_y + rx * sin_r + ry * cos_r
+    abs_x = fp_x + pad_rx * cos_r + pad_ry * sin_r
+    abs_y = fp_y - pad_rx * sin_r + pad_ry * cos_r
     return abs_x, abs_y
 
 
@@ -913,8 +976,12 @@ def _extract_board_properties(sexpr):
 # Analysis Computations
 # ============================================================================
 
-def compute_decoupling_proximity(footprints):
-    """Compute pad-to-pad distances from IC power pins to nearest decoupling cap."""
+def compute_decoupling_proximity(footprints, ic_refs=None):
+    """Compute pad-to-pad distances from IC power pins to nearest decoupling cap.
+
+    ic_refs: refs classified as IC in the schematic; without it, refs
+    starting with 'U' count as ICs.
+    """
     results = []
     # Build net -> pads lookup from footprint data
     net_ic_pads = defaultdict(list)   # net_name -> [(ref, pad_name, x, y)]
@@ -926,7 +993,7 @@ def compute_decoupling_proximity(footprints):
             net_name = pad['net_name']
             if not net_name or not is_power_net(net_name) or is_ground_net(net_name):
                 continue
-            if ref and ref[0] == 'U':
+            if ref and (ref in ic_refs if ic_refs is not None else ref[0] == 'U'):
                 net_ic_pads[net_name].append((ref, pad['name'], pad['x_mm'], pad['y_mm']))
             elif ref and ref[0] == 'C':
                 net_cap_pads[net_name].append((ref, pad['name'], pad['x_mm'], pad['y_mm']))
@@ -1040,6 +1107,11 @@ def compute_signal_stats(segments, vias, nets):
 # JSON Output Builders
 # ============================================================================
 
+# Parts whose pins carry no logic level (KiCad's standard symbols give
+# antennas and mounting holes an "input" pin).
+NON_SIGNAL_TYPES = ('mounting_hole', 'antenna', 'test_point', 'non_electrical')
+
+
 def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
                          net_classes, sheet_count, pcb_nets_data=None):
     """Build schematic JSON structure."""
@@ -1069,6 +1141,7 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
     if pcb_nets_data:
         net_names = pcb_nets_data['nets']
         net_pins = pcb_nets_data.get('net_pins', {})
+        ref_type = {c['ref']: c['type'] for c in components}
 
         diff_seen = set()
 
@@ -1085,7 +1158,7 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
             volt_guess = guess_voltage(net_name) or None
 
             # Net class
-            cls_name = net_class_map.get(net_name, net_class_map.get('/' + net_name, 'Default'))
+            cls_name = net_class_for(net_name, net_class_map)
             # cls_info available in net_classes[cls_name] if needed
 
             # Pins on this net
@@ -1094,6 +1167,7 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
             has_driver = False
             has_input = False
             has_power = False
+            has_passive = False
 
             for ref, pad_name, lib_id in pins:
                 direction = 'UNK'
@@ -1104,7 +1178,11 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
                     has_driver = True
                 if direction in ('PWR', 'SUP'):
                     has_power = True
-                if direction == 'IN':
+                if direction in ('PAS', 'UNK', 'OC', 'HIZ'):
+                    # A passive (pull resistor, divider) or unknown pin may
+                    # well define the level -- not provably floating.
+                    has_passive = True
+                if direction == 'IN' and ref_type.get(ref) not in NON_SIGNAL_TYPES:
                     has_input = True
 
             net_entry = {
@@ -1136,9 +1214,10 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
                 })
             if len(pin_list) == 1:
                 analysis['single_pin_nets'].append(net_name)
-            if has_input and not has_driver and not has_power and not is_pwr and not is_gnd:
+            if (has_input and not has_driver and not has_power and not has_passive
+                    and not is_pwr and not is_gnd):
                 for p in pin_list:
-                    if p['direction'] == 'IN':
+                    if p['direction'] == 'IN' and ref_type.get(p['part']) not in NON_SIGNAL_TYPES:
                         analysis['floating_inputs'].append({'part': p['part'], 'pin': p['pin']})
 
     data['nets'] = nets_list
@@ -1146,7 +1225,7 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
     return data
 
 
-def build_board_json(board_data):
+def build_board_json(board_data, ic_refs=None):
     """Build board JSON structure."""
     footprints = board_data['footprints']
     nets = board_data['nets']
@@ -1196,7 +1275,7 @@ def build_board_json(board_data):
     # Analysis
     analysis = {
         'component_edge_distances': compute_edge_distances(footprints, outline),
-        'decoupling_proximity': compute_decoupling_proximity(footprints),
+        'decoupling_proximity': compute_decoupling_proximity(footprints, ic_refs),
         'ground_plane_layers': compute_ground_plane_layers(zones),
     }
 
@@ -1317,7 +1396,9 @@ def main():
     # Generate board JSON
     if has_pcb and board_data:
         print("Building board JSON...", file=sys.stderr)
-        brd_json = build_board_json(board_data)
+        ic_refs = ({c['ref'] for c in sch_components if c['type'] == 'IC'}
+                   if sch_components else None)
+        brd_json = build_board_json(board_data, ic_refs)
 
         brd_out = os.path.join(out_dir, f"{base_name}-thomson-export-brd.json")
         with open(brd_out, 'w', encoding='utf-8') as f:

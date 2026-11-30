@@ -156,9 +156,57 @@ def test_kicad10():
           f"VCC via_count 1, got {sig['VCC']['via_count']}")
 
 
+# Pad transform: KiCad's Y axis points down and rotation is CCW on screen, so a
+# pad at local (+1, 0) of a footprint rotated by 90 deg lands *above* the
+# origin.  Back-side pads are stored already mirrored -- no second flip.
+ROTATION_PCB = """\
+(kicad_pcb
+  (version 20260206) (generator "pcbnew") (generator_version "10.0")
+  (footprint "R_0603" (layer "F.Cu") (at 10 10 90)
+    (property "Reference" "R1")
+    (pad "1" smd roundrect (at 1 0 90) (net "A")))
+  (footprint "R_0603" (layer "F.Cu") (at 10 10 270)
+    (property "Reference" "R2")
+    (pad "1" smd roundrect (at 1 0 270) (net "A")))
+  (footprint "R_0603" (layer "B.Cu") (at 10 10 0)
+    (property "Reference" "R3")
+    (pad "1" smd roundrect (at -1 0) (net "A")))
+)
+"""
+
+
+def test_pad_transform():
+    print("Pad transform (rotation sense, back side):")
+    bd = _parse(ROTATION_PCB)
+    pos = {f["ref"]: (f["pads"][0]["x_mm"], f["pads"][0]["y_mm"]) for f in bd["footprints"]}
+    check(pos["R1"] == (10.0, 9.0), f"rot 90: pad (1,0) -> (10, 9), got {pos['R1']}")
+    check(pos["R2"] == (10.0, 11.0), f"rot 270: pad (1,0) -> (10, 11), got {pos['R2']}")
+    check(pos["R3"] == (9.0, 10.0), f"back side: stored (-1,0) -> (9, 10), got {pos['R3']}")
+
+
+def test_classification_and_nets():
+    print("Net and part classification:")
+    check(kx.is_power_net("V3P3"), "V3P3 is a power net")
+    check(kx.guess_voltage("V3P3") == "3.3V", f"V3P3 -> 3.3V, got {kx.guess_voltage('V3P3')}")
+    check(not kx.is_power_net("VSENSE_A"), "VSENSE_A is not a power net")
+    kx.POWER_SYMBOL_NETS.add("RAIL_A")
+    check(kx.is_power_net("RAIL_A"), "net named by a power symbol is a power net")
+    kx.POWER_SYMBOL_NETS.discard("RAIL_A")
+    check(kx.classify_component("H3") == "mounting_hole", "H3 -> mounting_hole")
+    check(kx.classify_component("ANT1") == "antenna", "ANT1 -> antenna")
+    check(kx.classify_component("D1", "D: MCU WIO-E5-LE") == "IC", "D1 with MCU description -> IC")
+    kx.NET_CLASS_PATTERNS[:] = [("*USART*1*", "DEBUG"), ("/BAT*", "BAT")]
+    check(kx.net_class_for("USART1_TX", {}) == "DEBUG", "pattern *USART*1* -> DEBUG")
+    check(kx.net_class_for("BAT_MEAS", {}) == "BAT", "pattern /BAT* matches local net")
+    check(kx.net_class_for("GND", {"GND": "GND"}) == "GND", "explicit assignment wins")
+    kx.NET_CLASS_PATTERNS.clear()
+
+
 def main():
     test_kicad9()
     test_kicad10()
+    test_pad_transform()
+    test_classification_and_nets()
     print()
     if _failures:
         print(f"FAILED ({len(_failures)} check(s))")
