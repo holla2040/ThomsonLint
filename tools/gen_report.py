@@ -11,9 +11,11 @@ with free-form notes as a bulleted list below.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+from pathlib import Path
 
 HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
@@ -121,6 +123,7 @@ header .meta { font-size: .85rem; color: #64748b; margin-top: 4px; }
   <header>
     <h1>ThomsonLint Review — <span id="projectName"></span></h1>
     <div class="meta">Review date: <span id="reviewDate"></span></div>
+    <div class="meta" id="designVersion"></div>
     <div class="stats" id="stats"></div>
   </header>
   <div id="sourceDocs"></div>
@@ -147,6 +150,7 @@ const ISSUES = FINDINGS_DATA.issues || [];
 const VERIFIED = FINDINGS_DATA.verified_checks || [];
 const CROSS = FINDINGS_DATA.cross_checks || [];
 const SOURCES = FINDINGS_DATA.source_documents || [];
+const DESIGN_INFO = {{DESIGN_INFO}};
 
 const SEVERITY_ORDER = ["Critical", "Major", "Minor", "Advisory", "Informational"];
 const storageKey = "thomsonlint-review-" + FINDINGS_DATA.project_name;
@@ -162,6 +166,7 @@ function findingKey(issue, idx) { return (issue.rule_id || "_") + ":" + idx; }
 function init() {
   document.getElementById("projectName").textContent = FINDINGS_DATA.project_name;
   document.getElementById("reviewDate").textContent = FINDINGS_DATA.review_date || "N/A";
+  renderDesignVersion();
 
   // Source documents block
   if (SOURCES.length) {
@@ -337,6 +342,26 @@ function ruleIdStr(rid) {
   return rid;
 }
 
+function renderDesignVersion() {
+  // Which saved version of the design this review describes (from the
+  // capture's export JSONs), plus a fingerprint of the export files.
+  const el = document.getElementById("designVersion");
+  const lines = [];
+  (DESIGN_INFO.documents || []).forEach(d => {
+    if (!d.available) { lines.push(`${d.role}: version unknown (${d.reason || "not recorded"})`); return; }
+    let t = `${d.role}: ${d.name}`;
+    if (d.version != null) t += ` — version ${d.version}` + (d.latest_version != null && d.latest_version !== d.version ? ` (latest is ${d.latest_version})` : "");
+    if (d.saved_at) t += `, saved ${d.saved_at.replace("T", " ").replace("Z", " UTC")}`;
+    if (d.saved_by) t += ` by ${d.saved_by}`;
+    if (d.unsaved_changes) t += " — HAD UNSAVED CHANGES at capture (matches no saved version)";
+    if (d.unsaved_changes_at_end && !d.unsaved_changes) t += " — capture left it modified";
+    lines.push(t);
+  });
+  if (DESIGN_INFO.fingerprint) lines.push(`Export fingerprint: ${DESIGN_INFO.fingerprint} (${DESIGN_INFO.files.length} export file${DESIGN_INFO.files.length === 1 ? "" : "s"})`);
+  el.innerHTML = lines.map(esc).join("<br>");
+  if (!lines.length) el.style.display = "none";
+}
+
 function imageHrefFromSource(s) {
   if (!s) return null;
   const m = String(s).match(/(\S+\.(?:png|jpe?g|svg))/i);
@@ -346,7 +371,13 @@ function imageHrefFromSource(s) {
   // written as "exports/foo.png" (per the schema's repo-root convention)
   // need their leading "exports/" segment stripped to resolve correctly
   // against the report's own location.
-  if (href.indexOf("exports/") === 0) href = href.substring("exports/".length);
+  if (href.indexOf("exports/") === 0) {
+    // ...and a design folder ("exports/<design>/foo.png") resolves the same
+    // way, since the report is written into that folder.
+    const parts = href.substring("exports/".length).split("/");
+    if (parts.length > 1 && parts[0] !== "preview" && parts[0] !== "history") parts.shift();
+    href = parts.join("/");
+  }
   return href;
 }
 
@@ -467,10 +498,57 @@ init();
 </html>"""
 
 
+def _load_export(path: Path):
+    raw = path.read_bytes()
+    try:
+        return json.loads(raw.decode("utf-8")), raw
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        try:
+            return json.loads(raw.decode("latin-1")), raw  # ULP exports are Latin-1
+        except json.JSONDecodeError:
+            return None, raw
+
+
+def collect_design_info(findings_path: str, project_name: str) -> dict:
+    """Design version + export fingerprint for the report header.
+
+    Reads the capture's ``*-thomson-export-*.json`` next to the findings file.
+    In a shared (legacy flat) folder only files named after the project count.
+    """
+    folder = Path(findings_path).resolve().parent
+    key = project_name.replace(" ", "_")
+    exports = sorted(p for p in folder.glob("*-thomson-export-*.json")
+                     if p.name.startswith(key + "-") or p.name.startswith(key + "_")
+                     or len(list(folder.glob("*-thomson-export-sch.json"))) <= 1)
+    docs, digest = [], hashlib.sha256()
+    for p in exports:
+        data, raw = _load_export(p)
+        digest.update(p.name.encode("utf-8") + b"\0" + raw)
+        if not isinstance(data, dict):
+            continue
+        if p.name.endswith("-thomson-export-sch.json"):
+            info = (data.get("project") or {}).get("document")
+            role = "Schematic"
+        elif p.name.endswith("-thomson-export-brd.json"):
+            info = data.get("document")
+            role = "Board"
+        else:
+            continue
+        if isinstance(info, dict):
+            docs.append(dict(info, role=role))
+    docs.sort(key=lambda d: d["role"] != "Schematic")  # schematic first
+    return {
+        "documents": docs,
+        "files": [p.name for p in exports],
+        "fingerprint": ("sha256:" + digest.hexdigest()[:16]) if exports else None,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate an HTML review report from ThomsonLint findings JSON.")
     parser.add_argument("findings_json", help="Path to the findings JSON file.")
-    parser.add_argument("--output", default="exports/", help="Output directory (default: exports/).")
+    parser.add_argument("--output", default=None,
+                        help="Output directory (default: the findings file's folder).")
     args = parser.parse_args()
     # Messages echo findings content; don't crash on a Windows code-page pipe.
     for stream in (sys.stdout, sys.stderr):
@@ -508,6 +586,10 @@ def main():
     findings_json_str = json.dumps(findings, ensure_ascii=False)
     html = HTML_TEMPLATE.replace("{{PROJECT_NAME}}", findings["project_name"])
     html = html.replace("{{FINDINGS_JSON}}", findings_json_str)
+    design_info = collect_design_info(args.findings_json, findings["project_name"])
+    html = html.replace("{{DESIGN_INFO}}", json.dumps(design_info, ensure_ascii=False))
+    if args.output is None:
+        args.output = os.path.dirname(os.path.abspath(args.findings_json))
 
     os.makedirs(args.output, exist_ok=True)
     safe_name = findings["project_name"].replace(" ", "_")

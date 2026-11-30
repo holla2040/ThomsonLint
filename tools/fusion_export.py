@@ -272,6 +272,99 @@ def extract_base_name(fullpath: str) -> str:
     return base.replace(" ", "_")
 
 
+# Editor-specific suffixes Fusion designs often carry ("comet sch" /
+# "comet brd", "Pendant 2 I/O Schematic" / "... Board"). Stripping them gives
+# one folder name for both halves of a design.
+_EDITOR_SUFFIXES = ("schematic", "sch", "board", "brd", "pcb")
+
+
+def design_key(name: str) -> str:
+    """Folder name for a design: its base name minus a trailing editor suffix."""
+    base = sanitize(extract_base_name(name))
+    low = base.lower()
+    for suf in _EDITOR_SUFFIXES:
+        for sep in ("_", "-"):
+            tail = sep + suf
+            if low.endswith(tail) and len(base) > len(tail):
+                return base[: -len(tail)]
+    return base or "design"
+
+
+# Files a capture or review generates. At the start of a run the previous
+# run's copies move to <design folder>/history/<timestamp>/ so nothing stale
+# is read or cited; user-supplied datasheets (PDFs) never move.
+ARCHIVE_PATTERNS = {
+    "sch": ("*-thomson-export-sch.json",),
+    "brd": ("*-thomson-export-brd.json", "*-thomson-export-stack.json",
+            "*-thomson-export-drc.json"),
+    "images": ("*-img-*.png",),
+    "review": ("*-findings.json", "*-review.html"),
+}
+
+
+def archive_previous(out: Path, key: str, kinds: tuple[str, ...], stamp: str) -> list[Path]:
+    """Move this design's earlier generated files into ``out/history/<stamp>/``.
+
+    Only files whose names start with ``key`` followed by ``-`` or ``_`` are
+    touched, so a shared (legacy flat) folder never loses another design's
+    files. ``preview/`` moves with the images. Returns the moved paths.
+    """
+    if not out.is_dir():
+        return []
+    prefix_ok = lambda n: n.startswith(key + "-") or n.startswith(key + "_")  # noqa: E731
+    victims: list[Path] = []
+    for kind in kinds:
+        for pat in ARCHIVE_PATTERNS[kind]:
+            victims += [p for p in out.glob(pat) if p.is_file() and prefix_ok(p.name)]
+    if "images" in kinds and (out / "preview").is_dir():
+        victims += [p for p in (out / "preview").iterdir()
+                    if p.is_file() and prefix_ok(p.name)]
+    if not victims:
+        return []
+    dest = out / "history" / stamp
+    moved = []
+    for src in sorted(set(victims)):
+        rel = src.relative_to(out)
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        src.replace(target)
+        moved.append(target)
+    return moved
+
+
+PREVIEW_MAX_PX = 2000
+
+
+def make_previews(images: list[Path], out: Path, max_px: int = PREVIEW_MAX_PX) -> list[Path]:
+    """Write reviewer-sized copies of the renders into ``out/preview/``.
+
+    Full-size renders (often tens of MB) are too big for an agent to view, and
+    without these it makes its own copies — outside the project, which trips
+    Claude Code's outside-read prompt. Needs Pillow; without it, skip.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        print("note: Pillow not installed — no preview images "
+              "(python -m pip install -r requirements.txt)", file=sys.stderr)
+        return []
+    Image.MAX_IMAGE_PIXELS = None  # our own renders; 1200-DPI boards are huge
+    pdir = out / "preview"
+    pdir.mkdir(parents=True, exist_ok=True)
+    made = []
+    for src in images:
+        dst = pdir / src.name
+        try:
+            with Image.open(src) as im:
+                im.thumbnail((max_px, max_px))
+                im.save(dst, optimize=True)
+        except (MemoryError, OSError) as exc:
+            print(f"note: no preview for {src.name}: {exc}", file=sys.stderr)
+            continue
+        made.append(dst)
+    return made
+
+
 def r4(v: float) -> float:
     return round(v + 0.0, 4)
 
@@ -315,6 +408,36 @@ def rows_to_mm(rows: list[dict], unit: str | None) -> list[dict]:
 
 class CaptureError(RuntimeError):
     pass
+
+
+# Runs inside Fusion: the active document's identity and save state. Prints one
+# marked line; the bridge returns stdout as the result message.
+DOC_INFO_SCRIPT = '''import adsk.core, json
+def run(_context):
+    app = adsk.core.Application.get()
+    d = app.activeDocument
+    out = {"name": d.name, "unsaved_changes": bool(d.isModified)}
+    df = d.dataFile
+    if df:
+        out.update(version=df.versionNumber, latest_version=df.latestVersionNumber,
+                   saved_at=df.dateModified,
+                   saved_by=(df.lastUpdatedBy.displayName if df.lastUpdatedBy else None),
+                   file_id=df.id, version_id=df.versionId,
+                   project=(df.parentProject.name if df.parentProject else None))
+    print("THOMSONLINT_DOC " + json.dumps(out))
+'''
+
+
+def parse_doc_info(message: str) -> dict | None:
+    """Pull the DOC_INFO_SCRIPT payload out of a script result message."""
+    for line in (message or "").splitlines():
+        if line.startswith("THOMSONLINT_DOC "):
+            info = json.loads(line[len("THOMSONLINT_DOC "):])
+            ts = info.get("saved_at")
+            if isinstance(ts, (int, float)) and ts > 0:
+                info["saved_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+            return info
+    return None
 
 
 LATCH_HINT = (
@@ -376,6 +499,29 @@ class Exporter:
             if time.time() > deadline:
                 raise CaptureError("execute channel stayed latched. " + LATCH_HINT)
             time.sleep(2.0)
+
+    def document_info(self) -> dict:
+        """Version / save time / saver / unsaved flag of the active document.
+
+        Uses a Python script in Fusion (the electronics read API has no
+        document entity). If the execute channel refuses — e.g. the latch is
+        armed — the capture carries on and records why the info is missing.
+        """
+        result = self.bridge.execute_script(DOC_INFO_SCRIPT)
+        info = parse_doc_info(result.get("message", "")) if result.get("success", True) else None
+        if info is None:
+            reason = result.get("error") or result.get("message") or "no result"
+            return {"available": False, "reason": str(reason)[:200]}
+        info["available"] = True
+        return info
+
+    def unsaved_by_document(self) -> dict[str, bool]:
+        """Every open document's unsaved flag, by name — a plain read, so it
+        works even when the execute channel is latched."""
+        resp = self.bridge.call_tool("fusion_mcp_read",
+                                     {"queryType": "document", "operation": "open"})
+        return {d["name"]: bool(d.get("isModified"))
+                for d in resp.get("results", []) if "name" in d}
 
     def ensure_schematic(self) -> None:
         if self._read("electronics.Sheet", {"pagination": {"limit": 1, "offset": 0}}):
@@ -881,11 +1027,26 @@ class Exporter:
         # A no-op EDIT (opening the sheet that is already open) arms the
         # dialog latch; a real switch does not (isolated live 2026-08-28:
         # EDIT .S1 from the board -> clean; EDIT .S1 again -> latched).
-        # 1-sheet designs therefore get no EDIT at all, and multi-sheet
-        # designs capture sheet 1 LAST so every EDIT is a real switch —
-        # except possibly the first, which wait_channel() absorbs next pass.
-        n = len(sheets)
-        order = [1] if n == 1 else list(range(2, n + 1)) + [1]
+        # 1-sheet designs therefore get no EDIT at all. For multi-sheet
+        # designs the open sheet is unknowable (no activeSheet for electronics),
+        # so if the user left sheet 2 open, "EDIT .S2" would be a no-op and
+        # latch (PR #16 report). Hop to the board first: from there every
+        # EDIT .S<n> is a real switch. Sheet 1 goes last so the session ends
+        # on it.
+        # Only the design's own sheets: rows with a module_object_id belong to
+        # module (hierarchical block) definitions. Counting those made us
+        # "EDIT .S2" / ".S3" on a 1-sheet design, which CREATES blank sheets and
+        # marks the Design + Schematic as modified (issue #19; live-verified:
+        # EDIT .S<n+1> adds a sheet and flips exactly those two documents).
+        numbers = sorted({int(s["number"]) for s in sheets
+                          if not s.get("module_object_id") and s.get("number")}) or [1]
+        n = len(numbers)
+        if n > 1:
+            try:
+                self.ensure_board()
+            except CaptureError:
+                pass  # schematic-only design: fall back to the old order
+        order = [numbers[0]] if n == 1 else numbers[1:] + [numbers[0]]
         targets, cmds = [], []
         for i in order:
             local = f"{prefix_local}-img-sch-p{i}.png"
@@ -975,22 +1136,73 @@ def _design_name(exp: Exporter, board_side: bool) -> str:
     return extract_base_name(rows[0].get("name", "design"))
 
 
+def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
+    """Resolve the output folder once per run and archive the last run there.
+
+    Default: ``exports/<design>/`` (one folder per design, so reviews of
+    different designs never mix). ``--out`` overrides it verbatim.
+    """
+    if getattr(args, "_resolved_out", None) is None:
+        key = args.design or design_key(_design_name(exp, board_side))
+        out = Path(args.out) if args.out else Path(args.exports_root) / key
+        out.mkdir(parents=True, exist_ok=True)
+        moved = archive_previous(out, key, args.archive_kinds, args.stamp)
+        if moved:
+            print(f"moved {len(moved)} file(s) from the previous run to "
+                  f"{out / 'history' / args.stamp}")
+        args._resolved_out = out
+        args._written = []
+    return args._resolved_out
+
+
+def _record(args, path: Path, doc: dict, info_holder: dict) -> None:
+    _write_json(doc, path)
+    args._written.append((path, doc, info_holder))
+
+
+def finalize_documents(exp: Exporter, args) -> None:
+    """After the whole capture, record whether each document now has unsaved
+    changes, rewrite the JSONs with it, and warn if the capture caused any."""
+    written = getattr(args, "_written", [])
+    if not written:
+        return
+    try:
+        now = exp.unsaved_by_document()
+    except BridgeError:
+        return
+    for path, doc, info in written:
+        if not info.get("available"):
+            continue
+        after = now.get(info.get("name"))
+        info["unsaved_changes_at_end"] = after
+        if after and not info.get("unsaved_changes"):
+            print(f"warning: '{info['name']}' had no unsaved changes before the "
+                  "capture and has some now", file=sys.stderr)
+        _write_json(doc, path)
+
+
 def cmd_sch(exp: Exporter, args) -> None:
     exp.ensure_schematic()
+    out = _out_dir(exp, args, board_side=False)
+    info = exp.document_info()
     doc = exp.gather_schematic()
+    doc["project"]["document"] = info
     name = _design_name(exp, board_side=False)
-    _write_json(doc, Path(args.out) / f"{name}-thomson-export-sch.json")
+    _record(args, out / f"{name}-thomson-export-sch.json", doc, info)
 
 
 def cmd_brd(exp: Exporter, args) -> None:
     exp.ensure_board()
+    out = _out_dir(exp, args, board_side=True)
+    info = exp.document_info()
     brd, stack = exp.gather_board()
+    brd["document"] = info
     name = _design_name(exp, board_side=True)
-    _write_json(brd, Path(args.out) / f"{name}-thomson-export-brd.json")
-    _write_json(stack, Path(args.out) / f"{name}-thomson-export-stack.json")
+    _record(args, out / f"{name}-thomson-export-brd.json", brd, info)
+    _write_json(stack, out / f"{name}-thomson-export-stack.json")
     drc = exp.gather_drc()
     if drc is not None:
-        _write_json(drc, Path(args.out) / f"{name}-thomson-export-drc.json")
+        _write_json(drc, out / f"{name}-thomson-export-drc.json")
 
 
 def _image_prefix(exp: Exporter, args, board_side: bool) -> str:
@@ -999,22 +1211,32 @@ def _image_prefix(exp: Exporter, args, board_side: bool) -> str:
     return str(share / _design_name(exp, board_side))
 
 
-def cmd_images(exp: Exporter, args) -> None:
-    out = Path(args.out)
-    exp.ensure_schematic()
-    produced = exp.images_schematic(_image_prefix(exp, args, False), args.sch_dpi)
-    exp.ensure_board()
-    produced += exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
-    out.mkdir(parents=True, exist_ok=True)
+def _copy_images(produced: list[str], out: Path) -> list[Path]:
+    copied = []
     for src in produced:
         dst = out / Path(src).name
         if Path(src).resolve() != dst.resolve():
             dst.write_bytes(Path(src).read_bytes())
         print(f"image {dst} ({dst.stat().st_size} bytes)")
+        copied.append(dst)
+    previews = make_previews(copied, out)
+    if previews:
+        print(f"wrote {len(previews)} preview image(s) to {out / 'preview'}")
+    return copied
+
+
+def cmd_images(exp: Exporter, args) -> None:
+    exp.ensure_schematic()
+    out = _out_dir(exp, args, board_side=False)
+    produced = exp.images_schematic(_image_prefix(exp, args, False), args.sch_dpi)
+    exp.ensure_board()
+    produced += exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
+    _copy_images(produced, out)
 
 
 def cmd_all(exp: Exporter, args) -> None:
     cmd_sch(exp, args)
+    out = _out_dir(exp, args, board_side=False)
     if not args.skip_images:
         exp.ensure_schematic()
         sch_imgs = exp.images_schematic(_image_prefix(exp, args, False), args.sch_dpi)
@@ -1023,22 +1245,29 @@ def cmd_all(exp: Exporter, args) -> None:
     cmd_brd(exp, args)
     if not args.skip_images:
         brd_imgs = exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
-        out = Path(args.out)
-        for src in sch_imgs + brd_imgs:
-            dst = out / Path(src).name
-            if Path(src).resolve() != dst.resolve():
-                dst.write_bytes(Path(src).read_bytes())
-            print(f"image {dst} ({dst.stat().st_size} bytes)")
+        _copy_images(sch_imgs + brd_imgs, out)
     exp.wait_channel()
     exp._dispatch("EDIT .S1;")  # leave the session on the schematic tab
+
+
+ARCHIVE_KINDS = {
+    "sch": ("sch", "review"),
+    "brd": ("brd", "review"),
+    "images": ("images", "review"),
+    "all": ("sch", "brd", "images", "review"),
+}
 
 
 def main(argv: list[str] | None = None) -> int:
     repo = Path(__file__).resolve().parent.parent
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--fusion-host", default=None)
-    p.add_argument("--out", default=str(repo / "exports"),
-                   help="directory for JSON files and copied images")
+    p.add_argument("--out", default=None,
+                   help="directory for JSON files and copied images "
+                        "(default: exports/<design>/)")
+    p.add_argument("--design", default=None,
+                   help="design folder name under exports/ (default: derived "
+                        "from the design's name, minus a trailing sch/brd)")
     p.add_argument("--share", default=os.environ.get("THOMSONLINT_FUSION_SHARE",
                                                      DEFAULT_SHARE),
                    help="directory Fusion writes PNGs into (under WSL: a path "
@@ -1049,11 +1278,18 @@ def main(argv: list[str] | None = None) -> int:
                    help="'all' verb: JSON only")
     p.add_argument("verb", choices=["sch", "brd", "images", "all"])
     args = p.parse_args(argv)
+    args.exports_root = str(repo / "exports")
+    kinds = ARCHIVE_KINDS[args.verb]
+    if args.verb == "all" and args.skip_images:
+        kinds = tuple(k for k in kinds if k != "images")
+    args.archive_kinds = kinds
+    args.stamp = time.strftime("%Y%m%d-%H%M%S")
 
     exp = Exporter(FusionBridge(host=args.fusion_host))
     try:
         {"sch": cmd_sch, "brd": cmd_brd, "images": cmd_images,
          "all": cmd_all}[args.verb](exp, args)
+        finalize_documents(exp, args)
     except (BridgeError, CaptureError) as exc:
         print(exc, file=sys.stderr)
         return 2

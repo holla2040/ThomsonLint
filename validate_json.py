@@ -25,13 +25,21 @@ def validate_json(json_file_path, schema_file_path):
         return False
 
 def find_findings_files():
-    """Find *-findings.json files in the exports/ directory."""
+    """Find *-findings.json in exports/ and each design folder exports/<design>/.
+
+    history/ (earlier runs) sits one level deeper and is not searched.
+    """
     findings_dir = 'exports'
     if not os.path.isdir(findings_dir):
         return []
+    dirs = [findings_dir] + [
+        os.path.join(findings_dir, d) for d in sorted(os.listdir(findings_dir))
+        if os.path.isdir(os.path.join(findings_dir, d))
+    ]
     return [
-        os.path.join(findings_dir, f)
-        for f in os.listdir(findings_dir)
+        os.path.join(d, f)
+        for d in dirs
+        for f in sorted(os.listdir(d))
         if f.endswith('-findings.json')
     ]
 

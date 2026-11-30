@@ -2,8 +2,8 @@
 """ThomsonLint non-interactive review pipeline — the cross-platform port of run_review.sh.
 
 Usage:
-    python tools/run_review.py                    # auto-detect project from exports/
-    python tools/run_review.py MySpecialProject   # explicit project name
+    python tools/run_review.py                    # auto-detect the design under exports/
+    python tools/run_review.py MySpecialProject   # explicit design (folder or file prefix)
 
 Environment:
     THOMSONLINT_MODEL   Claude model to use (default: claude-opus-4-7)
@@ -15,13 +15,14 @@ Python interpreter as this script (``sys.executable``), so a venv just works.
 
 What it does, in order (same as run_review.sh):
 
-1. Detects the project from exports/*-thomson-export-sch.json (or the argument)
+1. Detects the design: its folder exports/<design>/ (written by
+   tools/fusion_export.py), or a legacy flat exports/*-thomson-export-sch.json
 2. Regenerates review_instructions.txt (tools/gen_context.py)
 3. ``claude --print`` with --allowedTools, --model, --output-format json,
    --json-schema <tests/findings_schema.json>, --no-session-persistence and
-   --max-budget-usd; the envelope is saved to exports/.claude.output
+   --max-budget-usd; the envelope is saved to <design folder>/.claude.output
 4. Prints the envelope's ``result``; if Claude wrote no findings file, writes
-   the envelope's ``structured_output`` to exports/<project>-findings.json
+   the envelope's ``structured_output`` to <design folder>/<project>-findings.json
 5. validate_json.py, then tools/gen_report.py
 
 Example with overrides (PowerShell):
@@ -54,26 +55,53 @@ class PipelineError(RuntimeError):
     """A fatal pipeline condition; the message is printed as ``ERROR: ...``."""
 
 
+BRD_SUFFIX = "-thomson-export-brd.json"
+
+
+def _board_for(sch: Path) -> Path:
+    """The board export beside ``sch``: same prefix, else the folder's only one
+    (a direct capture names them e.g. comet_sch-... / comet_brd-...)."""
+    prefix = sch.name[: -len(SCH_SUFFIX)]
+    exact = sch.parent / f"{prefix}{BRD_SUFFIX}"
+    if exact.is_file():
+        return exact
+    boards = sorted(sch.parent.glob(f"*{BRD_SUFFIX}"))
+    return boards[0] if len(boards) == 1 else exact
+
+
 def detect_project(exports: Path, project: str | None) -> tuple[str, Path, Path]:
-    """(project, sch, brd) — the argument wins, else the sole *-sch.json export."""
+    """(project, sch, brd). Each design has its own folder exports/<design>/;
+    a legacy flat exports/ still works. The argument names the design folder
+    or the file prefix; without it there must be exactly one design."""
+    def folder_sch(folder: Path) -> list[Path]:
+        return sorted(folder.glob(f"*{SCH_SUFFIX}")) if folder.is_dir() else []
+
     if project:
-        sch = exports / f"{project}{SCH_SUFFIX}"
-        brd = exports / f"{project}-thomson-export-brd.json"
+        in_folder = folder_sch(exports / project)
+        if len(in_folder) == 1:
+            sch, name = in_folder[0], project
+        else:
+            sch, name = exports / f"{project}{SCH_SUFFIX}", project
     else:
-        sch_files = sorted(exports.glob(f"*{SCH_SUFFIX}"))
-        if not sch_files:
-            raise PipelineError(f"No *{SCH_SUFFIX} found in exports/")
-        if len(sch_files) > 1:
+        found = [(s, s.name[: -len(SCH_SUFFIX)]) for s in folder_sch(exports)]
+        for sub in sorted(p for p in exports.iterdir() if p.is_dir()) if exports.is_dir() else []:
+            subs = folder_sch(sub)
+            if len(subs) == 1:
+                found.append((subs[0], sub.name))
+        if not found:
+            raise PipelineError(f"No *{SCH_SUFFIX} found in exports/ or exports/<design>/")
+        if len(found) > 1:
             raise PipelineError(
-                "Multiple projects in exports/. Pass the project name as the first argument.")
-        sch = sch_files[0]
-        project = sch.name[: -len(SCH_SUFFIX)]
-        brd = exports / f"{project}-thomson-export-brd.json"
+                "Multiple designs in exports/ ("
+                + ", ".join(n for _, n in found)
+                + "). Pass the design name as the first argument.")
+        sch, name = found[0]
     if not sch.is_file():
         raise PipelineError(f"Schematic not found: {_rel(sch)}")
+    brd = _board_for(sch)
     if not brd.is_file():
         raise PipelineError(f"Board file not found: {_rel(brd)}")
-    return project, sch, brd
+    return name, sch, brd
 
 
 def find_claude() -> str:
@@ -91,11 +119,17 @@ def find_claude() -> str:
     return claude
 
 
-def build_prompt(project: str, review_date: str) -> str:
+def build_prompt(project: str, review_date: str, sch: str | None = None,
+                 brd: str | None = None) -> str:
+    sch = sch or f"exports/{project}-thomson-export-sch.json"
+    brd = brd or f"exports/{project}-thomson-export-brd.json"
+    folder = sch.rsplit("/", 1)[0] if "/" in sch else "exports"
     return (
         "Follow the instructions in review_instructions.txt exactly. "
-        f"Read and analyse exports/{project}-thomson-export-sch.json "
-        f"and exports/{project}-thomson-export-brd.json. "
+        f"The design folder is {folder}/: write every working file there and "
+        "nowhere outside the repository. "
+        f"Read and analyse {sch} "
+        f"and {brd}. "
         "Output a JSON object matching tests/findings_schema.json. "
         f"Set project_name to '{project}' and review_date to '{review_date}'."
     )
@@ -157,7 +191,7 @@ def _run_step(cmd: list[str]) -> None:
 def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     p = argparse.ArgumentParser(description="ThomsonLint non-interactive review pipeline.")
     p.add_argument("project", nargs="?", default=None,
-                   help="project name (default: auto-detect from exports/)")
+                   help="design name (default: auto-detect the one design under exports/)")
     args = p.parse_args(argv)
     # Claude's summary may hold characters the Windows console/pipe code page
     # cannot encode; degrade them instead of crashing after a paid run.
@@ -171,7 +205,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
 
     try:
         # -- 1a. Detect project from exports/ ------------------------------
-        project, _sch, _brd = detect_project(exports, args.project)
+        project, sch, brd = detect_project(exports, args.project)
+        folder = sch.parent
         # -- 1b. Required commands -----------------------------------------
         claude = find_claude()
 
@@ -180,8 +215,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         gen_context.write_bundle(REPO_ROOT / "review_instructions.txt", REPO_ROOT)
 
         review_date = datetime.date.today().isoformat()
-        findings = exports / f"{project}-findings.json"
-        report = exports / f"{project}-review.html"
+        findings = folder / f"{project}-findings.json"
+        report = folder / f"{project}-review.html"
         print(f"[2/5] Project : {project}")
         print(f"      Date    : {review_date}")
         print(f"      Model   : {model}")
@@ -190,9 +225,10 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         # -- 3. Run AI review ----------------------------------------------
         print("[3/5] Running AI review (this may take a minute)...", flush=True)
         schema_text = (REPO_ROOT / "tests" / "findings_schema.json").read_text(encoding="utf-8")
-        cmd = build_claude_cmd(claude, build_prompt(project, review_date),
+        cmd = build_claude_cmd(claude, build_prompt(project, review_date,
+                                                    _rel(sch), _rel(brd)),
                                model, budget, schema_text)
-        envelope_path = exports / ".claude.output"
+        envelope_path = folder / ".claude.output"
         with open(envelope_path, "wb") as out:
             rc = runner(cmd, cwd=REPO_ROOT, stdout=out).returncode
         if rc != 0:
@@ -218,7 +254,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
 
     # -- 5. Generate HTML report -------------------------------------------
     print("[5/5] Generating HTML report...", flush=True)
-    _run_step([sys.executable, "tools/gen_report.py", _rel(findings), "--output", "exports/"])
+    _run_step([sys.executable, "tools/gen_report.py", _rel(findings),
+               "--output", _rel(folder) + "/"])
 
     print("")
     print(f"Done — open '{_rel(report)}' in a browser to triage findings.")

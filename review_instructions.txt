@@ -9,11 +9,21 @@ This document is the single source of truth for how a ThomsonLint review is cond
 
 ---
 
+## The design folder
+
+Every design has its own folder, `exports/<design>/`, created by `tools/fusion_export.py` (and `tools/kicad-export.py`) and named after the design minus a trailing `sch` / `brd` (so `comet sch` + `comet brd` land in `exports/comet/`). **Throughout this document, `exports/` means that design folder:** the exports, the datasheets you fetch, the findings file and the HTML report all go there. A legacy flat `exports/` (files directly inside it, e.g. from the manual ULP path) still works; then the design folder is `exports/` itself.
+
+- `history/<timestamp>/` holds earlier runs: each capture moves the previous run's generated files there so nothing stale is read. **Never read or cite anything under `history/`.**
+- `preview/` holds reviewer-sized copies of the PNG renders (the full-size files can be tens of MB). **View the preview copy, cite the full-size file** (`exports/<design>/<name>.png`) in `evidence[].source`.
+- **Never write working files outside the repository** — no `/tmp`, no scratch copies in your home directory. If you need an intermediate file, put it in the design folder. Reading outside the repo makes Claude Code stop and ask for permission, which breaks unattended runs.
+
+---
+
 ## Step 0 — Live Fusion Capture (when the design is open in Fusion Electronics)
 
 If the design is currently open in Fusion Electronics, capture the export data **yourself** — do not ask the user to run a ULP by hand. `tools/fusion_export.py` reads the design's object model over Fusion's local HTTP endpoint and writes the same `-thomson-export-{sch,brd,stack}.json` contracts plus the PNG renders directly — no ULPs involved. Parity against the ULP output was verified field-by-field on a routed, poured design (`docs/Direct_Read_Feasibility.md`; the few intentional deltas are listed in the notes below).
 
-Prerequisite: the Fusion-side setup in README "Reading from Fusion Electronics" (the "Fusion MCP Server" toggle enabled, the WSL `netsh` port-proxy where NAT-mode WSL applies, no modal dialog open). Do live capture only when `exports/` lacks a current `*-thomson-export-*.json`, or the user asks for a fresh capture.
+Prerequisite: the Fusion-side setup in README "Reading from Fusion Electronics" (the "Fusion MCP Server" toggle enabled, the WSL `netsh` port-proxy where NAT-mode WSL applies, no modal dialog open). Do live capture only when the design folder lacks a current `*-thomson-export-*.json`, or the user asks for a fresh capture.
 
 1.  **Preflight.** `python tools/fusion_bridge.py ping`. A non-zero exit means the session isn't reachable — fall back to the **Manual ULP export path**: ask the user to run `RUN fusion-electronics-all.ulp` in each editor (README §7 Step 1).
 2.  **Capture everything:**
@@ -22,11 +32,11 @@ Prerequisite: the Fusion-side setup in README "Reading from Fusion Electronics" 
     python tools/fusion_export.py all
     ```
 
-    JSON is written straight into `exports/` (UTF-8). PNGs render on the Fusion (Windows) side under the share — default `/mnt/c/Users/Public/thomsonlint/exports/` — and are copied into `exports/` automatically. The tool switches editors itself (schematic pass, then board pass) and leaves the session on the schematic tab. Useful options: `--skip-images` (JSON only), `--sch-dpi` / `--brd-dpi` (defaults 300 / 1200 — board PNGs at 1200 DPI can exceed 150 MB on large boards; drop to `--brd-dpi 600` if size is a concern), `--out`, `--share`.
-3.  **If it prints "Press Escape once in the Fusion window; waiting..."**, relay that to the user and wait — the tool polls and continues by itself once the keypress lands. This is the known invisible-dialog latch; the tool avoids the dispatch pattern that arms it (a no-op `EDIT`), so single-sheet designs normally capture with **zero** Escapes.
-4.  **Verify by the files on disk.** The tool errors loudly if an expected image never appears, but still check that `exports/` now holds `*-thomson-export-sch.json`, `*-thomson-export-brd.json`, `*-thomson-export-stack.json` (plus `*-thomson-export-drc.json` on Fusion builds that expose DRC results — Insider 2707.0.73+), one `*-img-sch-p<N>.png` per sheet, `*-img-silk-top/bot.png`, and one `*-img-cu-L<num>-<name>.png` per used copper layer. A missing file usually means a modal dialog was open in Fusion — re-run, or fall back to manual.
+    Output goes to the design folder `exports/<design>/` (UTF-8 JSON); the previous run's generated files move to its `history/` first, and reviewer-sized copies of the renders are written to its `preview/` (needs Pillow, from `requirements.txt`). PNGs render on the Fusion side under the share (default `C:/Users/Public/thomsonlint/exports/` on Windows, `~/.thomsonlint/exports/` on macOS) and are copied into the design folder automatically. Each export records the document's version, save time, who saved it and whether it had unsaved changes — before and after the capture — and the report header shows it. **If the tool warns that a document "had no unsaved changes before the capture and has some now", tell the user** (they should not save without checking). The tool switches editors itself (schematic pass, then board pass) and leaves the session on the schematic tab. Useful options: `--skip-images` (JSON only), `--sch-dpi` / `--brd-dpi` (defaults 300 / 1200 — board PNGs at 1200 DPI can exceed 150 MB on large boards; drop to `--brd-dpi 600` if size is a concern), `--out` (write somewhere other than the design folder), `--design` (override the folder name), `--share`.
+3.  **If it prints "Press Escape once in the Fusion window; waiting..."**, relay that to the user and wait — the tool polls and continues by itself once the keypress lands. This is the known invisible-dialog latch; the tool avoids the dispatch pattern that arms it (a no-op `EDIT` — multi-sheet captures hop to the board first so every sheet switch is real), so captures normally need **zero** Escapes, single- or multi-sheet.
+4.  **Verify by the files on disk.** The tool errors loudly if an expected image never appears, but still check that the design folder now holds `*-thomson-export-sch.json`, `*-thomson-export-brd.json`, `*-thomson-export-stack.json` (plus `*-thomson-export-drc.json` on Fusion builds that expose DRC results — Insider 2707.0.73+), one `*-img-sch-p<N>.png` per sheet, `*-img-silk-top/bot.png`, and one `*-img-cu-L<num>-<name>.png` per used copper layer (plus their copies in `preview/`). A missing file usually means a modal dialog was open in Fusion — re-run, or fall back to manual.
 
-Then continue with the Process below against the now-populated `exports/`.
+Then continue with the Process below against the now-populated design folder.
 
 Notes:
 - **Intentional deltas vs. the ULP output** (all verified favorable or neutral; full list in `docs/Direct_Read_Feasibility.md`): `nets[].class.clearance_mm` is `null` (not exposed by the MCP surface); `board.area` is the true board-outline bounding box (layer-20 wires *and* circles — round boards work), not EAGLE's drawing extent, so `component_edge_distances` measures against the real edge; routing and pours on Fusion inner-copper layers 257–303 are fully counted (the ULP was blind to them); there is no `-img-cu-L19-Unrouted.png` (that ULP render was a misclassification — airwires are already visible in every copper PNG); JSON is UTF-8, so no Latin-1 decode workaround is needed for files this tool wrote.
@@ -225,7 +235,7 @@ Every row must set `source`. The validator (see closing step) cross-references `
       "project_name": "<filename-safe project name>",
       "review_date": "<YYYY-MM-DD>",
       "source_documents": [
-        { "path": "exports/<file>", "kind": "datasheet|schematic_export|board_export|stackup|image|other", "label": "<short label>" }
+        { "path": "exports/<design>/<file>", "kind": "datasheet|schematic_export|board_export|stackup|image|other", "label": "<short label>" }
       ],
       "issues":          [ /* problems requiring triage */ ],
       "verified_checks": [ /* analyses confirmed OK */ ],
@@ -235,15 +245,15 @@ Every row must set `source`. The validator (see closing step) cross-references `
 
     Each entry uses the same shape. Required per entry: `domain`, `summary`. Issues additionally require `severity`, `description`, and `recommended_actions`. Use `evidence[]` for typed rows. See `tests/sample_findings.json` for a worked example.
 
-    b.  **Save** the JSON to `exports/<project_name>-findings.json` (replace spaces with underscores in the filename).
+    b.  **Save** the JSON in the design folder as `exports/<design>/<project_name>-findings.json` (replace spaces with underscores in the filename; use the design folder name as `project_name`).
 
     c.  **Run the coverage validator** — this is a hard gate, not optional:
 
     ```
-    python tools/validate_findings.py exports/<project_name>-findings.json
+    python tools/validate_findings.py exports/<design>/<project_name>-findings.json
     ```
 
-    The validator schema-checks the file, lists every PDF / schematic / board / stackup export and every layer / silk / schematic image PNG in `exports/` that is not cited in any `evidence[].source`, and flags issues missing required fields. **If it exits non-zero, fix the gaps and re-run before proceeding.** Common fixes:
+    The validator schema-checks the file, lists every PDF / schematic / board / stackup export and every layer / silk / schematic image PNG directly in the design folder (not `history/` or `preview/`) that is not cited in any `evidence[].source`, and flags issues missing required fields. **If it exits non-zero, fix the gaps and re-run before proceeding.** Common fixes:
 
     *   Uncited PDF → add a `verified_checks` entry citing the datasheet, OR add an Informational entry stating why the document is out of scope.
     *   Uncited stackup JSON → add an evidence row in any layer-aware finding citing it (typically the cross_check that confirms layer count and copper ordering).
@@ -254,10 +264,10 @@ Every row must set `source`. The validator (see closing step) cross-references `
     d.  **Generate the HTML report** by running:
 
     ```
-    python tools/gen_report.py exports/<project_name>-findings.json --output exports/
+    python tools/gen_report.py exports/<design>/<project_name>-findings.json
     ```
 
-    This produces a self-contained HTML checklist at `exports/<project_name>-review.html` where users can triage each issue as Open/Accept/Ignore. Verified checks and cross-checks render as read-only sections.
+    This produces a self-contained HTML checklist beside the findings file, `exports/<design>/<project_name>-review.html`, headed by the design version the review describes. Users triage each issue there as Open/Accept/Ignore. Verified checks and cross-checks render as read-only sections.
 
     e.  **Present a summary table** to the user listing each issue with severity, rule ID, and one-line summary; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
 

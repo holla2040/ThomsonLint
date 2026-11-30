@@ -1246,7 +1246,7 @@ def main():
         description='Export KiCad 9 project data for ThomsonLint AI design review.')
     parser.add_argument('project_path', help='Path to .kicad_pro file')
     parser.add_argument('--output', '-o', default=None,
-                        help='Output directory (default: exports/ next to project)')
+                        help='Output directory (default: exports/<project>/ in this repo)')
     args = parser.parse_args()
 
     pro_path = os.path.abspath(args.project_path)
@@ -1267,13 +1267,14 @@ def main():
         print(f"Error: no .kicad_sch or .kicad_pcb found for {base_name}", file=sys.stderr)
         sys.exit(1)
 
-    # Output directory: default to repo-root/exports/ (locate via script path)
+    # Output directory: default to repo-root/exports/<project>/ — one folder
+    # per design, so reviews of different designs never mix.
     if args.output:
         out_dir = os.path.abspath(args.output)
     else:
         script_dir = os.path.dirname(os.path.abspath(__file__))
         repo_root = os.path.dirname(script_dir)  # tools/ -> repo root
-        out_dir = os.path.join(repo_root, 'exports')
+        out_dir = os.path.join(repo_root, 'exports', base_name.replace(' ', '_'))
     os.makedirs(out_dir, exist_ok=True)
 
     # Read project file
