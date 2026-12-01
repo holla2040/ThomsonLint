@@ -2463,7 +2463,7 @@
       "id": "SCH_FLOAT_001",
       "name": "Floating digital and ADC inputs must be tied",
       "domain": ["Schematic"],
-      "description": "Unused digital inputs and ADC inputs must be tied to a known voltage (ground, supply, or bias). Floating CMOS inputs oscillate, consuming excess power and generating noise.",
+      "description": "Unused digital inputs and ADC inputs must be tied to a known voltage (ground, supply, or bias). Floating CMOS inputs oscillate, consuming excess power and generating noise. Applies only to inputs of active devices (ICs, MCUs, FPGAs, ADCs). Not a finding: pins marked No Connect (pin direction NC in the export, or a no-connect flag), whose open state is intentional; and unused pins of connectors, mounting holes and other passive or mechanical parts, which have no input to float.",
       "applies_to": ["IC", "MCU", "FPGA", "ADC"],
       "conditions": {
         "unused_input_floating": true
@@ -2479,7 +2479,8 @@
         "Tie unused digital inputs to ground or VCC through resistor.",
         "Check datasheet for recommended unused pin treatment.",
         "For ADC inputs, tie to appropriate bias voltage.",
-        "Use weak pull-up/pull-down for inputs that may be used later."
+        "Use weak pull-up/pull-down for inputs that may be used later.",
+        "Do not flag pins marked No Connect or unused connector pins; only an active device's input that is open and not marked NC is a finding."
       ],
       "kb_references": [
         "Appendix H: Schematic Review Checks"

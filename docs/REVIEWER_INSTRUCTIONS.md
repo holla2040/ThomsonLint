@@ -115,6 +115,7 @@ If a ThomsonLint JSON export file is provided (identified by the `"thomsonlint_v
 *   Full net connectivity with pin directions, net classes, and signal classification (power, ground, clock, differential)
 *   Board layout data: dimensions, layer stackup, polygons/pours, DRC errors, mounting holes
 *   Pre-computed analysis: decoupling proximity, ESD proximity, floating inputs, single-pin nets, component edge distances, ground plane detection
+*   **No Connect pins are intentional.** A pin whose direction is `NC`, and any unused connector pin, is never a floating-input (`SCH_FLOAT_001`) or single-pin-net finding. Do not recommend tying it to ground or a supply. That rule covers inputs of active devices only.
 *   Layer stackup (when `<project>-thomson-export-stack.json` is present): physical copper-layer ordering top→inner→bottom from `copper_stack[]`, the full used-vs-unused layer table from `all_layers[]`, and `copper_layer_count`. Use this whenever a finding involves return paths, stripline/microstrip behavior, or claims about which layer references which.
 
 Cross-reference the JSON data with the per-layer image PNGs (see "Layer Stack & Image Inputs" below) for visual verification. The structured data enables precise, quantitative rule checking; the images confirm what the data implies and surface things the JSON cannot capture (visible pour gaps, silk legibility, restrict-zone shapes).

@@ -482,6 +482,7 @@ Net connectivity issues are the most common source of schematic errors and often
 - Tie unused digital inputs to ground or VCC (check datasheet preference)
 - ADC inputs need defined bias voltage, not floating
 - Consider weak pull resistors for inputs that may be used in future revisions
+- **Not a finding:** a pin marked No Connect (direction `NC` in the export) is intentionally open. An unused connector pin is not an input at all: if a mating part's datasheet says a pin carries nothing, leaving it open is correct. This rule covers only inputs of active devices (ICs, MCUs, FPGAs, ADCs).
 
 ### H.3 Component Value and Rating Verification
 
