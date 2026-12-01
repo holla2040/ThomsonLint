@@ -454,6 +454,31 @@ def parse_doc_info(message: str) -> dict | None:
     return None
 
 
+# Runs inside Fusion: if the active tab is an Electronics Design (the .fprj that
+# holds the schematic and board), switch to its schematic. EAGLE commands fail
+# there with "Not an Electron document". Activating a document does not modify
+# it (live-verified 2026-11-30).
+LEAVE_DESIGN_SCRIPT = '''import adsk.core
+def run(_context):
+    app = adsk.core.Application.get()
+    a = app.activeDocument
+    if a is None or a.objectType != "adsk::electron::EcadDesignDocument":
+        print("THOMSONLINT_DESIGN not-a-design")
+        return
+    kids = [k for k in a.dataFile.childReferences if k.fileExtension == "fsch"]
+    if not kids:
+        print("THOMSONLINT_DESIGN no-schematic")
+        return
+    for d in app.documents:
+        if d.dataFile and d.dataFile.id == kids[0].id:
+            d.activate()
+            print("THOMSONLINT_DESIGN activated " + d.name)
+            return
+    d = app.documents.open(kids[0], True)
+    print("THOMSONLINT_DESIGN opened " + d.name)
+'''
+
+
 LATCH_HINT = (
     "Fusion's execute channel is latched ('command dialog is open' — usually "
     "nothing is visible). Press Escape once in the Fusion window and re-run."
@@ -528,6 +553,29 @@ class Exporter:
             return {"available": False, "reason": str(reason)[:200]}
         info["available"] = True
         return info
+
+    def leave_design_document(self) -> None:
+        """If the active tab is an Electronics Design, switch to its schematic.
+
+        EAGLE command dispatch refuses the design document ("Not an Electron
+        document", issue #18), so every image pass and editor switch would
+        fail. Reads still work there, which is why ping looks healthy.
+        """
+        result = self.bridge.execute_script(LEAVE_DESIGN_SCRIPT)
+        msg = result.get("message", "") if result.get("success", True) else ""
+        for line in msg.splitlines():
+            if line.startswith("THOMSONLINT_DESIGN "):
+                status = line[len("THOMSONLINT_DESIGN "):]
+                if status.startswith(("activated ", "opened ")):
+                    print(f"active tab was the Electronics Design; {status} "
+                          "to capture it", file=sys.stderr)
+                elif status == "no-schematic":
+                    raise CaptureError("the active Electronics Design has no "
+                                       "schematic to capture")
+                return
+        if not result.get("success", True):
+            err = result.get("error") or result.get("message") or result
+            raise CaptureError(f"could not check the active document: {err}\n{LATCH_HINT}")
 
     def unsaved_by_document(self) -> dict[str, bool]:
         """Every open document's unsaved flag, by name — a plain read, so it
@@ -1301,6 +1349,7 @@ def main(argv: list[str] | None = None) -> int:
 
     exp = Exporter(FusionBridge(host=args.fusion_host))
     try:
+        exp.leave_design_document()
         {"sch": cmd_sch, "brd": cmd_brd, "images": cmd_images,
          "all": cmd_all}[args.verb](exp, args)
         finalize_documents(exp, args)

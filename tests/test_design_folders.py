@@ -393,3 +393,19 @@ def test_report_lists_parent_design_once(tmp_path):
     docs = gen_report.collect_design_info(str(findings), "comet")["documents"]
     assert [x["role"] for x in docs] == ["Design", "Schematic", "Board"]
     assert docs[0]["version"] == 2 and "design" not in docs[1]
+
+
+def test_leave_design_document(capsys):
+    # Active tab is the Electronics Design: the script switches to its schematic.
+    fx.Exporter(DocBridge({"success": True, "message":
+                           "THOMSONLINT_DESIGN activated temp sch\n"})).leave_design_document()
+    assert "activated temp sch" in capsys.readouterr().err
+    # Already on the schematic or board: nothing to do, nothing printed.
+    fx.Exporter(DocBridge({"success": True, "message":
+                           "THOMSONLINT_DESIGN not-a-design\n"})).leave_design_document()
+    assert capsys.readouterr().err == ""
+    with pytest.raises(fx.CaptureError, match="no schematic"):
+        fx.Exporter(DocBridge({"success": True, "message":
+                               "THOMSONLINT_DESIGN no-schematic\n"})).leave_design_document()
+    with pytest.raises(fx.CaptureError, match="could not check"):
+        fx.Exporter(DocBridge({"success": False, "error": "dialog"})).leave_design_document()
