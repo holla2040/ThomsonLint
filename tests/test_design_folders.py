@@ -367,3 +367,29 @@ def test_prompt_names_the_design_folder():
                                 "exports/comet/comet_brd-thomson-export-brd.json")
     assert "design folder is exports/comet/" in p
     assert "nowhere outside the repository" in p
+
+
+def test_parse_doc_info_includes_parent_design():
+    msg = ('THOMSONLINT_DOC {"name": "comet sch", "unsaved_changes": false, "version": 7, '
+           '"design": {"name": "comet", "version": 2, "saved_at": 1793417050, '
+           '"saved_by": "A User", "file_id": "f1"}}\n')
+    info = fx.parse_doc_info(msg)
+    assert info["design"]["version"] == 2
+    assert info["design"]["saved_at"] == "2026-10-31T03:24:10Z"
+
+
+def test_report_lists_parent_design_once(tmp_path):
+    d = tmp_path / "exports" / "comet"
+    d.mkdir(parents=True)
+    design = {"name": "comet", "version": 2, "file_id": "f1"}
+    (d / "comet_sch-thomson-export-sch.json").write_text(json.dumps({"project": {"document": {
+        "available": True, "name": "comet sch", "version": 7, "design": design}}}),
+        encoding="utf-8")
+    (d / "comet_brd-thomson-export-brd.json").write_text(json.dumps({"document": {
+        "available": True, "name": "comet brd", "version": 5, "design": design}}),
+        encoding="utf-8")
+    findings = d / "comet-findings.json"
+    findings.write_text(json.dumps(_sample("comet")), encoding="utf-8")
+    docs = gen_report.collect_design_info(str(findings), "comet")["documents"]
+    assert [x["role"] for x in docs] == ["Design", "Schematic", "Board"]
+    assert docs[0]["version"] == 2 and "design" not in docs[1]

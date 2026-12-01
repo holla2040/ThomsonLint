@@ -535,8 +535,14 @@ def collect_design_info(findings_path: str, project_name: str) -> dict:
         else:
             continue
         if isinstance(info, dict):
-            docs.append(dict(info, role=role))
-    docs.sort(key=lambda d: d["role"] != "Schematic")  # schematic first
+            design = info.get("design")
+            docs.append({k: v for k, v in info.items() if k != "design"} | {"role": role})
+            if isinstance(design, dict) and not any(
+                    d["role"] == "Design" and d.get("file_id") == design.get("file_id")
+                    for d in docs):
+                docs.append(dict(design, role="Design", available=True))
+    order = {"Design": 0, "Schematic": 1, "Board": 2}
+    docs.sort(key=lambda d: order.get(d["role"], 3))  # design, schematic, board
     return {
         "documents": docs,
         "files": [p.name for p in exports],

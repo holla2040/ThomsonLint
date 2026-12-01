@@ -424,6 +424,19 @@ def run(_context):
                    saved_by=(df.lastUpdatedBy.displayName if df.lastUpdatedBy else None),
                    file_id=df.id, version_id=df.versionId,
                    project=(df.parentProject.name if df.parentProject else None))
+        # The Electronics Design that holds this schematic / board is a
+        # separate file with its own versions; it references this one.
+        try:
+            parents = list(df.parentReferences)
+        except Exception:
+            parents = []
+        if parents:
+            p = parents[0]
+            out["design"] = {
+                "name": p.name, "version": p.versionNumber,
+                "latest_version": p.latestVersionNumber, "saved_at": p.dateModified,
+                "saved_by": (p.lastUpdatedBy.displayName if p.lastUpdatedBy else None),
+                "file_id": p.id, "version_id": p.versionId}
     print("THOMSONLINT_DOC " + json.dumps(out))
 '''
 
@@ -433,9 +446,10 @@ def parse_doc_info(message: str) -> dict | None:
     for line in (message or "").splitlines():
         if line.startswith("THOMSONLINT_DOC "):
             info = json.loads(line[len("THOMSONLINT_DOC "):])
-            ts = info.get("saved_at")
-            if isinstance(ts, (int, float)) and ts > 0:
-                info["saved_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+            for d in (info, info.get("design")):
+                ts = d.get("saved_at") if isinstance(d, dict) else None
+                if isinstance(ts, (int, float)) and ts > 0:
+                    d["saved_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
             return info
     return None
 

@@ -19,6 +19,21 @@ Every design has its own folder, `exports/<design>/`, created by `tools/fusion_e
 
 ---
 
+## Running unattended
+
+Users start a review and walk away. Every question you ask stops the run until they come back, so **take the default and say in one line what you chose** whenever one of these comes up:
+
+- **Which design to review:** the one in the active Fusion tab. Do not ask, and do not go looking for other copies of it in other projects or folders. If the active tab is an **Electronics Design** document (the one that holds the schematic and the board), review that design: open its schematic and board yourself (a Fusion API script that activates the document does not modify the design). Ask only when no Electronics document is open at all.
+- **Python:** use `.venv` if it exists. If it does not, use the system `python3` / `python` and install `requirements.txt` into it if imports fail. Do not stop to ask whether to create a venv.
+- **Renders that cannot be produced:** continue with a JSON-only review and mark the image-dependent checks as not visually verified. Do not ask the user to export images by hand.
+- **A datasheet that cannot be downloaded** (403, no PDF online): use the manufacturer or distributor product page for the ratings you need, cite that URL, and note in the evidence that no PDF was available.
+
+When you genuinely need an answer (none of the above applies, and the review cannot continue without it), write the question so it can be answered without re-reading the log: say what you found in one plain sentence, then for each option say exactly what you will do. Write "schematic and board", not "schematic/board" — a slash reads as "or".
+
+**Progress.** When you hand work to background agents and wait, say what each one is doing in one line (e.g. "Still working: one agent is downloading the NFZ2MSD datasheet."), so a user glancing at the screen does not think the run has hung. When the review is finished, start the final message with **"Review complete."** followed by the paths of the findings JSON and the HTML report.
+
+---
+
 ## Step 0 — Live Fusion Capture (when the design is open in Fusion Electronics)
 
 If the design is currently open in Fusion Electronics, capture the export data **yourself** — do not ask the user to run a ULP by hand. `tools/fusion_export.py` reads the design's object model over Fusion's local HTTP endpoint and writes the same `-thomson-export-{sch,brd,stack}.json` contracts plus the PNG renders directly — no ULPs involved. Parity against the ULP output was verified field-by-field on a routed, poured design (`docs/Direct_Read_Feasibility.md`; the few intentional deltas are listed in the notes below).
@@ -32,7 +47,7 @@ Prerequisite: the Fusion-side setup in README "Reading from Fusion Electronics" 
     python tools/fusion_export.py all
     ```
 
-    Output goes to the design folder `exports/<design>/` (UTF-8 JSON); the previous run's generated files move to its `history/` first, and reviewer-sized copies of the renders are written to its `preview/` (needs Pillow, from `requirements.txt`). PNGs render on the Fusion side under the share (default `C:/Users/Public/thomsonlint/exports/` on Windows, `~/.thomsonlint/exports/` on macOS) and are copied into the design folder automatically. Each export records the document's version, save time, who saved it and whether it had unsaved changes — before and after the capture — and the report header shows it. **If the tool warns that a document "had no unsaved changes before the capture and has some now", tell the user** (they should not save without checking). The tool switches editors itself (schematic pass, then board pass) and leaves the session on the schematic tab. Useful options: `--skip-images` (JSON only), `--sch-dpi` / `--brd-dpi` (defaults 300 / 1200 — board PNGs at 1200 DPI can exceed 150 MB on large boards; drop to `--brd-dpi 600` if size is a concern), `--out` (write somewhere other than the design folder), `--design` (override the folder name), `--share`.
+    Output goes to the design folder `exports/<design>/` (UTF-8 JSON); the previous run's generated files move to its `history/` first, and reviewer-sized copies of the renders are written to its `preview/` (needs Pillow, from `requirements.txt`). PNGs render on the Fusion side under the share (default `C:/Users/Public/thomsonlint/exports/` on Windows, `~/.thomsonlint/exports/` on macOS) and are copied into the design folder automatically. Each export records the document's version, save time, who saved it and whether it had unsaved changes — before and after the capture — plus the version and save time of the Electronics Design that holds it, and the report header shows them. **If the tool warns that a document "had no unsaved changes before the capture and has some now", tell the user** (they should not save without checking). The tool switches editors itself (schematic pass, then board pass) and leaves the session on the schematic tab. Useful options: `--skip-images` (JSON only), `--sch-dpi` / `--brd-dpi` (defaults 300 / 1200 — board PNGs at 1200 DPI can exceed 150 MB on large boards; drop to `--brd-dpi 600` if size is a concern), `--out` (write somewhere other than the design folder), `--design` (override the folder name), `--share`.
 3.  **If it prints "Press Escape once in the Fusion window; waiting..."**, relay that to the user and wait — the tool polls and continues by itself once the keypress lands. This is the known invisible-dialog latch; the tool avoids the dispatch pattern that arms it (a no-op `EDIT` — multi-sheet captures hop to the board first so every sheet switch is real), so captures normally need **zero** Escapes, single- or multi-sheet.
 4.  **Verify by the files on disk.** The tool errors loudly if an expected image never appears, but still check that the design folder now holds `*-thomson-export-sch.json`, `*-thomson-export-brd.json`, `*-thomson-export-stack.json` (plus `*-thomson-export-drc.json` on Fusion builds that expose DRC results — Insider 2707.0.73+), one `*-img-sch-p<N>.png` per sheet, `*-img-silk-top/bot.png`, and one `*-img-cu-L<num>-<name>.png` per used copper layer (plus their copies in `preview/`). A missing file usually means a modal dialog was open in Fusion — re-run, or fall back to manual.
 
@@ -269,6 +284,6 @@ Every row must set `source`. The validator (see closing step) cross-references `
 
     This produces a self-contained HTML checklist beside the findings file, `exports/<design>/<project_name>-review.html`, headed by the design version the review describes. Users triage each issue there as Open/Accept/Ignore. Verified checks and cross-checks render as read-only sections.
 
-    e.  **Present a summary table** to the user listing each issue with severity, rule ID, and one-line summary; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
+    e.  **Open the final message with "Review complete."**, then present a summary table to the user listing each issue with severity, rule ID, and one-line summary; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
 
 If you have understood all these steps, acknowledge it and begin with the "Pre-Review Assessment" of the user's uploaded files.
