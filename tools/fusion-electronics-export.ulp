@@ -12,9 +12,10 @@ string Version = "1.0";
        "<b>Usage:</b>"
        "<blockquote>run fusion-electronics-export [-d]<br>"
        "run fusion-electronics-export -o filename<br>"
-       "<b>Flags:</b>"
-       "<blockquote>d: show a file dialog to specify the output file<br>"
-       "o: specify the output filename directly on the command line<br></blockquote>"
+       "<b>Flags:</b><br>"
+       "d: show a file dialog to specify the output file<br>"
+       "o: specify the output filename directly on the command line<br>"
+       "</blockquote>"
        "The output path and filename is automatically calculated if no options are specified:<br>"
        "Schematics: &lt;repo&gt;/exports/&lt;design_name&gt;-thomson-export-sch.json"
        "<br>"
@@ -60,13 +61,16 @@ if (argc>1)
         useFileDialog = true;
         break;
       case 'o' : // use output filename provided as command line argument
-        if (argc < 3) {
+        if (argc < 3 || strlen(argv[2]) == 0) {
           dlgMessageBox("Error: -o flag requires an output filename.\n\nUsage: run fusion-electronics-export -o filename");
           exit(2);
         }
         FileName = argv[2];
         useProvidedFilename = true;
         break;
+      default:
+        dlgMessageBox("Error: Unknown flag '" + flag + "'. Use -d or -o.");
+        exit(1);
     }
   }
 }
@@ -140,7 +144,11 @@ if (useFileDialog) {
   if (FileName == "") {
     exit(0);
   }
-  FileName += FileSuffix;
+  // Only append the suffix if the user didn't already type it
+  if (strlen(FileName) < strlen(FileSuffix) ||
+      strsub(FileName, strlen(FileName) - strlen(FileSuffix)) != FileSuffix) {
+    FileName += FileSuffix;
+  }
 } else if (useProvidedFilename == false) {
   string FileSuffix = isSchematic ? "-thomson-export-sch.json" : "-thomson-export-brd.json";
   string ulpDir = extractDir(argv[0]);   // <clone>/tools
@@ -164,6 +172,7 @@ if (useFileDialog) {
     }
   }
   
+  if (strlen(designName) == 0) designName = "unknown";
   FileName = exportDir + "/" + designName + FileSuffix;
 }
 
