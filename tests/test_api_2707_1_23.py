@@ -679,3 +679,21 @@ def test_erc_file_is_archived_and_counts_as_a_design_input(tmp_path):
     moved = fx.archive_previous(d, "d", fx.ARCHIVE_KINDS["sch"], "s")
     assert sorted(p.name for p in moved) == ["d_sch-thomson-export-erc.json",
                                              "d_sch-thomson-export-sch.json"]
+
+
+def test_board_pads_carry_their_schematic_pin_names():
+    # TODO 7.3 acceptance: "is C5 within X mm of U1's VCAP pad" from the
+    # board export alone.
+    doc = {"components": [{"ref": "U1", "pads": [{"name": "1"}, {"name": "3"}, {"name": "9"}]},
+                          {"ref": "Q1", "pads": [{"name": "5"}, {"name": "6"}]}],
+           "signals": [],
+           "analysis": {"decoupling_proximity": [
+               {"ic_ref": "U1", "ic_pin": "3", "cap_ref": "C1", "cap_pin": "1"},
+               {"ic_ref": "U9", "ic_pin": "1", "cap_ref": "C2", "cap_pin": "1"}]}}
+    fx.apply_board_supplement(doc, make_supplement(), BRD_FILE)
+    u1, q1 = doc["components"]
+    assert [p.get("pin") for p in u1["pads"]] == ["OUT", "IN+", None]   # pad 9: no pin
+    assert [p["pin"] for p in q1["pads"]] == ["D", "D"]
+    near = doc["analysis"]["decoupling_proximity"]
+    assert near[0]["ic_pin_name"] == "IN+" and "ic_pin_name" not in near[1]
+    assert doc["supplement"]["pads_with_pin_names"] == 4

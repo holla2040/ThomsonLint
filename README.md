@@ -463,6 +463,7 @@ Answer these in the chat and Claude will proceed with the full review.
 | Field | File | Meaning |
 |---|---|---|
 | `components[].pin_map` | sch | pin name → pad numbers; the pad numbers are the `pads[].name` values of the same part in the board export |
+| `components[].pads[].pin`, `analysis.decoupling_proximity[].ic_pin_name` | brd | the schematic pin name of each pad |
 | `analysis.unconnected_pins[]` | sch | pins on no net at all, with `marked_intentional` for the designer's no-connect marks |
 | `project.variant`, `project.variants[]` | sch | the active assembly variant |
 | `components[].populate`, `not_populated_because`, `variants[]` | sch | populate state, now including the active variant |

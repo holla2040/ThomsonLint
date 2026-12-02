@@ -570,8 +570,9 @@ def apply_board_supplement(doc: dict, supp: dict, row_name: str = "") -> dict:
 
     Adds ``analysis.airwires`` — every unrouted connection with its signal,
     both end pads (null when an end is on a via, trace or pour) and length —
-    and fills ``signals[].airwire_count`` / ``components[].populate`` where
-    the rows could not.
+    fills ``signals[].airwire_count`` / ``components[].populate`` where the
+    rows could not, and names each pad's schematic pin (``pads[].pin``,
+    ``decoupling_proximity[].ic_pin_name``).
     """
     block, sec = _supplement_block(supp, "board", row_name)
     doc["supplement"] = block
@@ -599,6 +600,32 @@ def apply_board_supplement(doc: dict, supp: dict, row_name: str = "") -> dict:
         state = els.get(c.get("ref"))
         if state and "populate" not in c:
             c["populate"], c["locked"] = bool(state[0]), bool(state[1])
+
+    # Schematic pin names on the board's pads. The script read the linked
+    # schematic in the same pass, so "is C5 near U1's VCAP pad" needs only
+    # this file: pads[].pin, and ic_pin_name on the decoupling entries.
+    ssec = supp.get("schematic") or {}
+    cols = ssec.get("pin_columns") or []
+    pin_of: dict[tuple[str, str], str] = {}
+    for row in ssec.get("pins", []):
+        pin = dict(zip(cols, row))
+        if pin.get("module"):
+            continue
+        for pad in pin.get("pads") or []:
+            pin_of[(pin.get("part", ""), str(pad))] = pin.get("pin", "")
+    if pin_of:
+        named = 0
+        for c in doc.get("components", []):
+            for pad in c.get("pads", []):
+                name = pin_of.get((c.get("ref", ""), str(pad.get("name", ""))))
+                if name is not None:
+                    pad["pin"] = name
+                    named += 1
+        for d in doc.get("analysis", {}).get("decoupling_proximity", []):
+            name = pin_of.get((d.get("ic_ref", ""), str(d.get("ic_pin", ""))))
+            if name is not None:
+                d["ic_pin_name"] = name
+        block["pads_with_pin_names"] = named
     return doc
 
 
