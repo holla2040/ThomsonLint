@@ -158,3 +158,20 @@ Times are local (MST).
    `not_populated_because` and `marked_intentional`.
 6. The six `temp` parts that are now `populate: false` (`+`, `-`, `J7`, `JP`, `M+`, `M-`): confirm their `DNP` attribute is intended.
 7. `C:\Users\holla\fusion\FUSION-BLOCKED.md` and `ThomsonLint\exports\temp-nov2026\` are leftovers of this run; delete when done.
+
+## Live checks, 2026-12-02 (after the dialog was cleared)
+
+Run from the main session on `temp` (hub project `tmp`), one design open.
+
+- `tools/fusion_export.py all --run-drc --run-erc`: PASS in 9.9 s. Outputs: sch/brd/stack/drc/**erc** JSON, plus 8 images, all distinct. The images are about 4× the previous capture's size (9.9 MB vs 2.5 MB per board PNG). `temp` documents stayed unmodified.
+- DRC with the board's own rules found **2 active "Wire Stub" errors** on top of the 2 approved Board Outline Clearance ones, which the stored results didn't have. ERC: 10 warnings (POWER-pin and no-value).
+- **Bug found and fixed (`c5b992a`):** the supplement reported `drc_checked`/`erc_checked` false next to DRC/ERC exports that had just run, because it was read before the run. DRC and ERC now run first, and both flags read true on re-capture.
+- Measured live:
+  - pin-to-pad maps on every component;
+  - 9 unconnected pins (U1), none marked intentional;
+  - net-class clearance read from the rows (`0.0` on the default class, previously `null`);
+  - variant `''` with no variants defined (parity with Fusion);
+  - via spans 1→304.
+- Still unverified live: airwire end-pad lists (`temp` is fully routed, 0 airwires), unconnect marks (none on `temp`), and a design that has variants.
+
+Tests: 114 pass.
