@@ -1745,15 +1745,17 @@ def cmd_sch(exp: Exporter, args) -> None:
     out = _out_dir(exp, args, board_side=False)
     info = exp.document_info()
     check_read_source(info, (exp._read("electronics.Schematic") or [{}])[0].get("name", ""))
+    # ERC first, so the supplement's erc_checked describes this capture's run
+    # (read afterwards, it said "not checked" beside an ERC export that had
+    # just run: live 2026-12-02).
+    erc = exp.gather_erc(run=getattr(args, "run_erc", False)) if exp.use_supplement else None
     doc = exp.gather_schematic()
     _note_build(info, doc)
     doc["project"]["document"] = info
     name = _design_name(exp, board_side=False)
     _record(args, out / f"{name}-thomson-export-sch.json", doc, info)
-    if exp.use_supplement:
-        erc = exp.gather_erc(run=getattr(args, "run_erc", False))
-        if erc is not None:
-            _write_json(erc, out / f"{name}-thomson-export-erc.json")
+    if erc is not None:
+        _write_json(erc, out / f"{name}-thomson-export-erc.json")
 
 
 def cmd_brd(exp: Exporter, args) -> None:
@@ -1761,13 +1763,15 @@ def cmd_brd(exp: Exporter, args) -> None:
     out = _out_dir(exp, args, board_side=True)
     info = exp.document_info()
     check_read_source(info, (exp._read("electronics.Board") or [{}])[0].get("name", ""))
+    # DRC first, for the same reason as ERC in cmd_sch: Board.checked turns
+    # true only after the run, and the supplement reads it.
+    drc = exp.gather_drc_fresh() if getattr(args, "run_drc", False) else exp.gather_drc()
     brd, stack = exp.gather_board()
     _note_build(info, brd)
     brd["document"] = info
     name = _design_name(exp, board_side=True)
     _record(args, out / f"{name}-thomson-export-brd.json", brd, info)
     _write_json(stack, out / f"{name}-thomson-export-stack.json")
-    drc = exp.gather_drc_fresh() if getattr(args, "run_drc", False) else exp.gather_drc()
     if drc is not None:
         _write_json(drc, out / f"{name}-thomson-export-drc.json")
 
