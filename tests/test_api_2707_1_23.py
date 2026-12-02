@@ -101,7 +101,7 @@ def test_read_source_check_flags_the_wrong_design(capsys):
     assert capsys.readouterr().err == ""
 
     bad = {"available": True, "name": "comet project"}
-    fx.check_read_source(bad, "C:\Temp\sch-2\probe-2707-agentic-run2 sch.sch")
+    fx.check_read_source(bad, r"C:\Temp\sch-2\probe-2707-agentic-run2 sch.sch")
     assert bad["read_source_matches"] is False
     assert bad["read_source"] == "probe-2707-agentic-run2 sch"
     assert "wrong design" in capsys.readouterr().err
@@ -109,3 +109,427 @@ def test_read_source_check_flags_the_wrong_design(capsys):
     latched = {"available": False, "reason": "latched"}
     fx.check_read_source(latched, "x/y.sch")
     assert "read_source_matches" not in latched
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: the read-only supplement and the row fields new in 2707.1.23
+# ---------------------------------------------------------------------------
+
+import fusion_scripts as fs  # noqa: E402
+
+SCH_FILE = "C:/Temp/Neutron/sch-1/demo sch.sch"
+BRD_FILE = "C:/Temp/Neutron/brd-1/demo brd.brd"
+
+PIN_COLS = ["part", "instance", "gate", "pin", "pads", "net",
+            "unconnect_marked", "direction", "sheet", "module"]
+
+
+def make_supplement(**over):
+    """What SUPPLEMENT_SCRIPT prints, in the shape measured live on 2707.1.23."""
+    supp = {
+        "fusion_build": "2707.1.23", "missing": [], "errors": [],
+        "active_document": "demo sch", "active_type": "SchematicDocument",
+        "schematic": {
+            "name": "demo sch", "checked": False, "error_count": 0,
+            "classes": [{"number": 0, "name": "default", "width_mm": 0.25,
+                         "drill_mm": 0.4, "clearance_mm": 0.2}],
+            "variant_defs": [{"name": "LITE", "active": True}],
+            "active_variant": "LITE",
+            "part_variants": {"R2": [{"variant": "LITE", "populate": False,
+                                      "value": "", "technology": ""}]},
+            "pin_columns": PIN_COLS,
+            "pins": [
+                ["U1", "U1A", "A", "OUT", ["1"], "SIG", False, 2, 1, ""],
+                ["U1", "U1A", "A", "IN+", ["3"], None, False, 1, 1, ""],
+                ["U1", "U1A", "A", "NC", ["8"], None, True, 0, 1, ""],
+                ["U1", "U1B", "B", "OUT", ["7"], None, False, 2, 1, ""],
+                ["Q1", "Q1", "G$1", "D", ["5", "6", "7"], "SIG", False, 6, 1, ""],
+                ["R2", "R2", "G$1", "1", ["1"], None, False, 6, 2, ""],
+                ["GND1", "GND1", "G$1", "GND", [], "GND", False, 8, 1, ""],
+            ],
+            "unconnect_mark_count": 1,
+            "counts": {"parts": 4, "nets": 2, "sheets": 2, "modules": 0},
+        },
+        "board": {
+            "name": "demo brd", "checked": True, "error_count": 1,
+            "errors_by_type_state": {"4/0": 1},
+            "airwires": [
+                {"signal": "SIG", "from": {"ref": "U1", "pad": "1", "name": "U1.1"},
+                 "to": {"ref": "Q1", "pad": "5", "name": "Q1.5"}, "length_mm": 3.1234567,
+                 "x1_mm": 0.0, "y1_mm": 0.0, "x2_mm": 3.0, "y2_mm": 0.87},
+                {"signal": "GND", "from": {"ref": "U1", "pad": "4", "name": "U1.4"},
+                 "to": None, "length_mm": 1.0, "x1_mm": 1, "y1_mm": 1, "x2_mm": 2, "y2_mm": 1},
+            ],
+            "elements": {"U1": [True, False], "R2": [False, True]},
+            "signals": {"SIG": {"total_length_mm": 12.5, "airwire_count": 1,
+                                "class": "default", "pour_layers": []}},
+            "classes": [], "variant_defs": [], "counts": {"elements": 2, "signals": 1},
+        },
+        "modified": {"demo sch": False, "demo brd": False}, "seconds": 0.05,
+        "available": True,
+    }
+    supp.update(over)
+    return supp
+
+
+def sch_doc():
+    return {"components": [{"ref": "U1", "populate": True}, {"ref": "Q1", "populate": True},
+                           {"ref": "R2", "populate": False}],
+            "nets": [{"name": "SIG", "class": {"name": "default", "clearance_mm": None}}],
+            "analysis": {"floating_inputs": []}}
+
+
+def test_supplement_scripts_are_valid_python_and_fully_substituted():
+    for src in (fs.supplement_script("C:/x/s.json"), fs.supplement_script(None),
+                fs.run_drc_script(), fs.erc_script(False), fs.erc_script(True)):
+        compile(src, "<script>", "exec")
+        assert "__TL_" not in src
+        assert "def run(_context):" in src
+
+
+def test_read_only_scripts_call_nothing_that_writes():
+    # The supplement must not be able to change a design: no setters, adds,
+    # deletes, saves, commands or DRC runs.
+    src = fs.supplement_script(None)
+    for banned in (".add(", ".addBy", "deleteMe", ".save", "executeCommands",
+                   "runDrc", "executeTextCommand", ".activate(", "get3dPcbDesign"):
+        assert banned not in src, banned
+    assert "runDrc()" in fs.run_drc_script()          # never with a rules file
+    assert "executeCommands" not in fs.erc_script(False).split("def run(")[1].split(
+        "if False:")[0]
+
+
+def test_parse_marked_takes_the_last_marked_line():
+    # A crashed earlier script can leak its stdout into this response.
+    msg = ('leaked junk\nTHOMSONLINT_SUPP {"stale": 1}\nmore\n'
+           'THOMSONLINT_SUPP {"fusion_build": "2707.1.23"}\n')
+    assert fs.parse_marked(msg, fs.MARK_SUPP) == {"fusion_build": "2707.1.23"}
+    assert fs.parse_marked("nothing here", fs.MARK_SUPP) is None
+    assert fs.parse_marked("THOMSONLINT_SUPP {not json", fs.MARK_SUPP) is None
+
+
+def test_parse_marked_reads_a_large_result_from_its_file(tmp_path):
+    big = tmp_path / "s.json"
+    big.write_text(json.dumps({"fusion_build": "x", "schematic": {}}), encoding="utf-8")
+    msg = "THOMSONLINT_SUPP " + json.dumps({"file": str(big), "bytes": 99})
+    assert fs.parse_marked(msg, fs.MARK_SUPP)["fusion_build"] == "x"
+
+
+class ScriptBridge:
+    def __init__(self, result=None, exc=None):
+        self.result, self.exc, self.scripts = result, exc, []
+
+    def execute_script(self, src):
+        self.scripts.append(src)
+        if self.exc:
+            raise self.exc
+        return self.result
+
+
+def test_run_script_never_raises():
+    latched = {"success": False,
+               "error": "Cannot perform 'script' while a command dialog is open"}
+    out = fs.run_script(ScriptBridge(latched), "x", fs.MARK_SUPP)
+    assert out["available"] is False and "command dialog" in out["reason"]
+    out = fs.run_script(ScriptBridge(exc=fb.BridgeError("timed out")), "x", fs.MARK_SUPP)
+    assert out == {"available": False, "reason": "timed out"}
+    out = fs.run_script(ScriptBridge({"success": True, "message": ""}), "x", fs.MARK_SUPP)
+    assert out["available"] is False            # stdout lost: not "no data"
+    ok = {"success": True, "message": "THOMSONLINT_SUPP " + json.dumps({"a": 1})}
+    assert fs.run_script(ScriptBridge(ok), "x", fs.MARK_SUPP) == {"a": 1, "available": True}
+
+
+def test_schematic_supplement_adds_pin_map_and_unconnected_pins():
+    doc = fx.apply_schematic_supplement(sch_doc(), make_supplement(), SCH_FILE)
+    comp = {c["ref"]: c for c in doc["components"]}
+    # one pin wired to several pads; pads are strings, as on the board export
+    assert comp["Q1"]["pin_map"] == {"D": ["5", "6", "7"]}
+    # the same pin name in two gates: merged, and kept apart per gate
+    assert comp["U1"]["pin_map"]["OUT"] == ["1", "7"]
+    assert comp["U1"]["pin_map_by_gate"]["B"] == {"OUT": ["7"]}
+    assert "pin_map_by_gate" not in comp["Q1"]
+    assert comp["R2"]["variants"][0] == {"variant": "LITE", "populate": False,
+                                         "value": "", "technology": ""}
+    un = {(u["part"], u["pin"]): u for u in doc["analysis"]["unconnected_pins"]}
+    assert set(un) == {("U1", "IN+"), ("U1", "NC"), ("U1", "OUT"), ("R2", "1")}
+    assert un[("U1", "IN+")] == {"part": "U1", "pin": "IN+", "pads": ["3"], "direction": "IN",
+                                 "marked_intentional": False, "sheet": 1}
+    assert un[("U1", "NC")]["marked_intentional"] is True
+    assert un[("R2", "1")]["part_populated"] is False
+    # supply symbols (no pads) are never "unconnected"
+    assert not any(u["part"] == "GND1" for u in doc["analysis"]["unconnected_pins"])
+    assert doc["nets"][0]["class"]["clearance_mm"] == 0.2
+    assert doc["supplement"] == {
+        "available": True, "source": "fusion_scripts.SUPPLEMENT_SCRIPT",
+        "fusion_build": "2707.1.23", "missing": [], "errors": [],
+        "erc_checked": False, "erc_error_count": 0,
+        "pins": 7, "unconnected_pins": 4, "unconnect_marks": 1}
+
+
+def test_row_clearance_is_not_overwritten_by_the_supplement():
+    doc = sch_doc()
+    doc["nets"][0]["class"]["clearance_mm"] = 0.15
+    fx.apply_schematic_supplement(doc, make_supplement(), SCH_FILE)
+    assert doc["nets"][0]["class"]["clearance_mm"] == 0.15
+
+
+def test_unavailable_supplement_keeps_the_export_and_says_why():
+    doc = fx.apply_schematic_supplement(
+        sch_doc(), {"available": False, "reason": "latched"}, SCH_FILE)
+    assert doc["supplement"] == {"available": False, "reason": "latched",
+                                 "source": "fusion_scripts.SUPPLEMENT_SCRIPT"}
+    assert "unconnected_pins" not in doc["analysis"]     # unknown, not "none"
+    assert "pin_map" not in doc["components"][0]
+    assert doc["nets"][0]["class"]["clearance_mm"] is None
+
+
+def test_supplement_from_another_design_is_discarded():
+    # The wrong-design trap: rows from one design, script from another.
+    doc = fx.apply_schematic_supplement(
+        sch_doc(), make_supplement(), "C:/Temp/sch-9/other sch.sch")
+    assert doc["supplement"]["available"] is False
+    assert "'demo sch'" in doc["supplement"]["reason"]
+    assert "pin_map" not in doc["components"][0]
+
+
+def test_closed_board_tab_is_reported_not_guessed():
+    supp = make_supplement(linked_board_error="InternalValidationError : boardDoc")
+    del supp["board"]
+    doc = fx.apply_board_supplement({"components": [], "signals": [], "analysis": {}},
+                                    supp, BRD_FILE)
+    assert doc["supplement"]["available"] is False
+    assert "boardDoc" in doc["supplement"]["reason"]
+    assert "airwires" not in doc["analysis"]
+
+
+def test_board_supplement_names_both_ends_of_each_airwire():
+    doc = {"components": [{"ref": "U1"}, {"ref": "R2", "populate": True}],
+           "signals": [{"name": "SIG"}, {"name": "GND", "airwire_count": 5}],
+           "analysis": {}}
+    fx.apply_board_supplement(doc, make_supplement(), BRD_FILE)
+    a, b = doc["analysis"]["airwires"]
+    assert a == {"signal": "SIG", "from": {"ref": "U1", "pad": "1"},
+                 "to": {"ref": "Q1", "pad": "5"}, "length_mm": 3.1235,
+                 "x1_mm": 0.0, "y1_mm": 0.0, "x2_mm": 3.0, "y2_mm": 0.87}
+    assert b["to"] is None                       # ends on a via, trace or pour
+    assert doc["signals"][0]["airwire_count"] == 1
+    assert doc["signals"][1]["airwire_count"] == 5          # row value wins
+    assert doc["components"][0]["populate"] is True and doc["components"][0]["locked"] is False
+    assert doc["components"][1]["populate"] is True          # row value wins
+    assert doc["supplement"]["drc_checked"] is True and doc["supplement"]["airwires"] == 2
+
+
+class TableBridge:
+    """Rows per entity plus a canned supplement; refuses unknown entities."""
+
+    def __init__(self, tables, supplement=None, unit="mm"):
+        self.tables, self.supp, self.unit, self.scripts = tables, supplement, unit, []
+
+    def read(self, entity, obj=None):
+        if entity not in self.tables:
+            raise fb.BridgeError(f"read of {entity} refused")
+        obj = obj or {}
+        if obj.get("pagination", {}).get("offset"):
+            return {"items": [], "coordinate_unit": self.unit}
+        rows = [dict(r) for r in self.tables[entity]]
+        for f in obj.get("filters", []):
+            rows = [r for r in rows if r.get(f["property"]) == f["value"]]
+        return {"items": rows, "coordinate_unit": self.unit}
+
+    def execute_script(self, src):
+        self.scripts.append(src)
+        if self.supp is None:
+            return {"success": False, "error": "Cannot perform 'script' while a "
+                                               "command dialog is open"}
+        return {"success": True, "message": fs.MARK_SUPP + json.dumps(self.supp)}
+
+    def call_tool(self, name, args):
+        return {"results": []}
+
+
+def sch_tables(with_1_23=True):
+    t = {
+        "electronics.Schematic": [{"objectId": 1, "name": SCH_FILE}],
+        "electronics.Sheet": [{"object_id": 2, "number": 1, "module_object_id": 0},
+                              {"object_id": 3, "number": 2, "module_object_id": 0}],
+        "electronics.Part": [
+            {"object_id": 10, "name": "U1", "value": "OPA", "device_object_id": 20,
+             "deviceset_object_id": 30},
+            {"object_id": 11, "name": "Q1", "value": "FET", "device_object_id": 20,
+             "deviceset_object_id": 30},
+            {"object_id": 12, "name": "R2", "value": "10k", "device_object_id": 20,
+             "deviceset_object_id": 30},
+            {"object_id": 13, "name": "GND1", "value": "GND", "device_object_id": 21,
+             "deviceset_object_id": 30}],
+        "electronics.Device": [{"object_id": 20, "name": "", "package_object_id": 40,
+                                "headline": "thing"},
+                               {"object_id": 21, "name": "", "package_object_id": 0}],
+        "electronics.DeviceSet": [{"object_id": 30, "name": "DS"}],
+        "electronics.Package": [{"object_id": 40, "name": "PKG"}],
+        "electronics.Net": [{"object_id": 50, "name": "SIG", "net_class_number": 0}],
+        "electronics.NetClass": [{"object_id": 0, "name": "default", "number": 0,
+                                  "width": 0.25, "drill": 0.4}],
+        "electronics.PinRef": [{"part_object_id": 10, "pin_object_id": 60,
+                                "net_object_id": 50}],
+        "electronics.Pin": [{"object_id": 60, "name": "OUT", "direction": 2}],
+        "electronics.VariantDef": [],
+        "electronics.Attribute": [],
+    }
+    if with_1_23:
+        del t["electronics.Attribute"]
+        t["electronics.PartAttribute"] = [
+            {"object_id": -5, "part_object_id": 11, "name": "LCSC", "value": "C1"}]
+        t["electronics.NetClass"][0]["clearance"] = 0.2
+        t["electronics.VariantDef"] = [{"object_id": 70, "name": "LITE", "active": True},
+                                       {"object_id": 71, "name": "FULL", "active": False}]
+        t["electronics.Variant"] = [
+            {"object_id": 80, "part_object_id": 12, "populate": False,
+             "variant_def_object_id": 70},
+            {"object_id": 81, "part_object_id": 11, "populate": False,
+             "variant_def_object_id": 71}]
+    return t
+
+
+def test_schematic_export_on_1_23_closes_the_gaps():
+    exp = fx.Exporter(TableBridge(sch_tables(), make_supplement()))
+    doc = exp.gather_schematic()
+    assert doc["thomsonlint_version"] == "1.1"
+    assert doc["project"]["variant"] == "LITE"
+    assert doc["project"]["variants"] == [{"name": "LITE", "active": True},
+                                          {"name": "FULL", "active": False}]
+    comp = {c["ref"]: c for c in doc["components"]}
+    assert comp["R2"]["populate"] is False                 # out of the ACTIVE variant
+    assert comp["R2"]["not_populated_because"] == ["variant LITE"]
+    assert comp["Q1"]["populate"] is True                  # only out of FULL
+    assert comp["Q1"]["attributes"] == {"LCSC": "C1"}
+    assert doc["nets"][0]["class"]["clearance_mm"] == 0.2  # from the row
+    assert comp["Q1"]["pin_map"] == {"D": ["5", "6", "7"]}
+    assert len(doc["analysis"]["unconnected_pins"]) == 4
+    assert doc["supplement"]["available"] is True
+    assert len(exp.bridge.scripts) == 1
+
+
+def test_schematic_export_when_the_script_channel_is_latched():
+    exp = fx.Exporter(TableBridge(sch_tables(), supplement=None))
+    doc = exp.gather_schematic()
+    # rows still give variant, populate and clearance; the rest is absent
+    assert doc["project"]["variant"] == "LITE"
+    assert doc["nets"][0]["class"]["clearance_mm"] == 0.2
+    assert doc["supplement"]["available"] is False
+    assert "command dialog" in doc["supplement"]["reason"]
+    assert "unconnected_pins" not in doc["analysis"]
+    assert doc["analysis"]["floating_inputs"] == []
+
+
+def test_schematic_export_on_an_older_build_is_unchanged():
+    exp = fx.Exporter(TableBridge(sch_tables(with_1_23=False), supplement=None),
+                      use_supplement=False)
+    doc = exp.gather_schematic()
+    assert doc["project"]["variant"] == "''"               # ULP parity value
+    assert doc["project"]["variants"] == []
+    assert doc["nets"][0]["class"]["clearance_mm"] is None
+    assert all("not_populated_because" not in c for c in doc["components"])
+    assert doc["supplement"]["reason"] == "disabled (--no-supplement)"
+    assert exp.bridge.scripts == []
+
+
+def test_variants_without_an_active_flag_stay_unknown():
+    t = sch_tables()
+    for v in t["electronics.VariantDef"]:
+        del v["active"]                                    # pre-1.23 row shape
+    doc = fx.Exporter(TableBridge(t), use_supplement=False).gather_schematic()
+    assert doc["project"]["variant"] is None
+    assert {c["ref"]: c["populate"] for c in doc["components"]}["R2"] is True
+
+
+def brd_tables():
+    return {
+        "electronics.Board": [{"object_id": 1, "name": BRD_FILE, "checked": False}],
+        "electronics.Element": [
+            {"object_id": 10, "name": "U1", "value": "OPA", "x": 5.0, "y": 5.0, "angle": 0,
+             "mirror": False, "package_object_id": 40, "populate": True, "locked": False},
+            {"object_id": 11, "name": "R2", "value": "10k", "x": 8.0, "y": 5.0, "angle": 90,
+             "mirror": False, "package_object_id": 40, "populate": False, "locked": True}],
+        "electronics.Package": [{"object_id": 40, "name": "PKG"}],
+        "electronics.Contact": [{"object_id": 41, "package_object_id": 40, "name": "1",
+                                 "x": 1.0, "y": 0.0}],
+        "electronics.ContactRef": [], "electronics.Smd": [], "electronics.Pad": [],
+        "electronics.Signal": [{"object_id": 50, "name": "SIG", "total_length": 9.749,
+                                "air_wire_count": 1}],
+        "electronics.Wire": [
+            {"layer": 20, "board_object_id": 1, "x1": 0, "y1": 0, "x2": 20, "y2": 0},
+            {"layer": 20, "board_object_id": 1, "x1": 20, "y1": 0, "x2": 20, "y2": 10},
+            {"layer": 20, "board_object_id": 1, "x1": 20, "y1": 10, "x2": 0, "y2": 10},
+            {"layer": 20, "board_object_id": 1, "x1": 0, "y1": 10, "x2": 0, "y2": 0},
+            # a 180-degree arc: chord 2.0 mm, true length pi
+            {"layer": 1, "signal_object_id": 50, "x1": 4, "y1": 4, "x2": 6, "y2": 4,
+             "width": 0.25, "curve": 180, "length": 3.14159},
+            {"layer": 304, "signal_object_id": 50, "x1": 6, "y1": 4, "x2": 9, "y2": 8,
+             "width": 0.25, "curve": 0, "length": 5.0}],
+        "electronics.Via": [{"object_id": 60, "signal_object_id": 50, "x": 6, "y": 4,
+                             "drill": 0.35, "diameter": 0, "start_layer": 1,
+                             "end_layer": 304}],
+        "electronics.PolyPour": [],
+        "electronics.Layer": [{"number": 1, "name": "Top", "used": True, "visible": True},
+                              {"number": 304, "name": "Bottom", "used": True, "visible": True},
+                              {"number": 16, "name": "Route16", "used": False, "visible": False},
+                              {"number": 20, "name": "BoardOutline", "used": True,
+                               "visible": True}],
+        "electronics.Hole": [], "electronics.Circle": [],
+        "electronics.Error": [
+            {"description": "Air Wire", "type": 4, "state": 0, "layer": 19, "code": 21,
+             "x": 1, "y": 1, "signature": "a"},
+            {"description": "Clearance", "type": 2, "state": 2, "layer": 1, "code": 2,
+             "x": 2, "y": 2, "signature": "b"}],
+    }
+
+
+def test_board_export_on_1_23():
+    exp = fx.Exporter(TableBridge(brd_tables(), make_supplement()))
+    brd, stack = exp.gather_board()
+    comp = {c["ref"]: c for c in brd["components"]}
+    assert comp["R2"]["populate"] is False and comp["R2"]["locked"] is True
+    sig = brd["signals"][0]
+    assert sig["trace_length_mm"] == 7.0          # straight-line sum, as before
+    assert sig["routed_length_mm"] == 8.1416      # Wire.length follows the arc
+    assert sig["fusion_total_length_mm"] == 9.749  # + board thickness per via
+    assert sig["airwire_count"] == 1
+    assert sig["vias"] == [{"x_mm": 6, "y_mm": 4, "drill_mm": 0.35, "diameter_mm": 0,
+                            "start_layer": 1, "end_layer": 304}]
+    assert len(brd["analysis"]["airwires"]) == 2
+    # bottom copper is 304 on boards made by this build; 16 is not copper here
+    assert [l["layer_number"] for l in stack["copper_stack"]] == [1, 304]
+
+
+def test_drc_export_says_whether_results_are_current():
+    exp = fx.Exporter(TableBridge(brd_tables()), use_supplement=False)
+    drc = exp.gather_drc()
+    assert drc["results_current"] is False and drc["ran_at_capture"] is False
+    assert drc["airwire_count"] == 1 and drc["error_count"] == 2
+    assert [e["type"] for e in drc["errors"]] == ["airwire", "failure"]
+    assert drc["errors"][1]["state"] == "approved"
+
+
+def test_drc_currency_unknown_on_a_build_without_the_field():
+    t = brd_tables()
+    del t["electronics.Board"][0]["checked"]
+    drc = fx.Exporter(TableBridge(t), use_supplement=False).gather_drc()
+    assert drc["results_current"] is None
+
+
+def test_no_drc_file_on_a_build_without_the_entity():
+    t = brd_tables()
+    del t["electronics.Error"]
+    assert fx.Exporter(TableBridge(t), use_supplement=False).gather_drc() is None
+
+
+def test_new_length_fields_are_converted_from_the_grid_unit():
+    rows = fx.rows_to_mm([{"clearance": 8, "total_length": 1000, "start_point_x": 100,
+                           "end_point_y": 50, "thermal_width": 10, "angle": 90}], "mil")
+    r = rows[0]
+    assert r["clearance"] == pytest.approx(0.2032)
+    assert r["total_length"] == pytest.approx(25.4)
+    assert r["start_point_x"] == pytest.approx(2.54)
+    assert r["end_point_y"] == pytest.approx(1.27)
+    assert r["thermal_width"] == pytest.approx(0.254)
+    assert r["angle"] == 90
