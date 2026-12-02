@@ -51,6 +51,8 @@ def _tl_ctx():
         mm = lambda v: round(v / 320000.0, 6)
     def g(obj, name, default=None):
         """getattr that records a missing or failing member instead of raising."""
+        if obj is None:
+            return default
         try:
             return getattr(obj, name)
         except AttributeError:
@@ -178,9 +180,8 @@ def run(_context):
                             "unconnect_marked", "direction", "sheet", "module"]
         s["pins"] = pins
         s["unconnect_mark_count"] = marks
-        s["counts"] = {"parts": g(sch, "parts").count, "nets": g(sch, "nets").count,
-                       "sheets": g(sch, "sheets").count,
-                       "modules": (mods.count if mods is not None else 0)}
+        s["counts"] = {"parts": len(items(g(sch, "parts"))), "nets": len(items(g(sch, "nets"))),
+                       "sheets": len(items(g(sch, "sheets"))), "modules": len(items(mods))}
         out["schematic"] = s
     if brd is not None:
         b = {"name": g(brd, "name", ""), "checked": g(brd, "checked")}
@@ -219,7 +220,7 @@ def run(_context):
                         for c in items(g(brd, "classes"))]
         b["variant_defs"] = [{"name": g(v, "name", ""), "active": bool(g(v, "active", False))}
                              for v in items(g(brd, "variantDefs"))]
-        b["counts"] = {"elements": g(brd, "elements").count, "signals": g(brd, "signals").count}
+        b["counts"] = {"elements": len(b["elements"]), "signals": len(sig)}
         out["board"] = b
     out["modified"] = {d.name: bool(d.isModified) for d in
                        [app.documents.item(i) for i in range(app.documents.count)]}

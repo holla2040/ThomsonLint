@@ -718,3 +718,184 @@ def test_commands_script_is_valid_and_keeps_quotes_and_backslashes():
     assert repr(cmds) in src and "__TL_" not in src
     with pytest.raises(ValueError):
         fs.commands_script(cmds, target="design")
+
+
+# ---------------------------------------------------------------------------
+# The scripts themselves, executed against a fake adsk object model. This is
+# not Fusion: it checks the script's own logic (unit conversion, None
+# handling, what it calls) for cases the live designs did not have.
+# ---------------------------------------------------------------------------
+
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import types  # noqa: E402
+
+
+class Coll:
+    def __init__(self, xs=()):
+        self.xs = list(xs)
+
+    @property
+    def count(self):
+        return len(self.xs)
+
+    def item(self, i):
+        return self.xs[i]
+
+
+class Obj:
+    def __init__(self, **k):
+        self.__dict__.update(k)
+
+
+class FakeFusion:
+    """A linked schematic + board with a variant, a mark and an airwire."""
+
+    def __init__(self, active="Schematic"):
+        self.calls = []
+        vd = Obj(name="LITE", active=True)
+        net = Obj(name="SIG")
+        cls = Obj(number=0, name="default", width=80000, drill=128000, clearance=64000)
+        pins = Coll([
+            Obj(name="OUT", padNumbers=["1"], net=net, isUnconnectMarked=False,
+                pin=Obj(direction=2)),
+            Obj(name="NC", padNumbers=["8"], net=None, isUnconnectMarked=True,
+                pin=Obj(direction=0))])
+        part = Obj(name="U1", variants=Coll([Obj(variantDef=vd, populate=False,
+                                                 value="", technology="")]))
+        inst = Obj(name="U1", part=part, gate=Obj(name="G$1"), pins=pins)
+        sheet = Obj(number=1, instances=Coll([inst]), unconnectMarks=Coll([Obj()]))
+        erc = Obj(code=104, description="POWER pin", errorType=1, state=0, layer=0, sheet=1,
+                  x=320000, y=640000, signature="s", moduleName="", s1="U2", s2="VCC",
+                  s3="3V3", s4="", s5="", s6="")
+        self.sch = Obj(name="demo sch", checked=False, errors=Coll([erc]),
+                       classes=Coll([cls]), variantDefs=Coll([vd]), parts=Coll([part]),
+                       sheets=Coll([sheet]), modules=Coll(), nets=Coll([net]))
+        el = Obj(name="U1", populate=False, locked=True)
+        sig = Obj(name="SIG", totalLength=3200000, netClass=cls,
+                  polyPours=Coll([Obj(layer=304, fillVisible=False)]))
+        aw = Obj(signal=sig, startContact=Obj(element=el, contact=Obj(name="1"), name="U1.1"),
+                 endContact=None, startPoint=Obj(x=0, y=0), endPoint=Obj(x=320000, y=640000),
+                 length=715542)
+        sig.airWires = Coll([aw])
+        drc = Obj(code=21, description="Air Wire", errorType=4, state=0, layer=19, sheet=0,
+                  x=0, y=0, signature="a", moduleName="", s1="", s2="", s3="", s4="",
+                  s5="", s6="")
+        self.brd = Obj(name="demo brd", checked=False, errors=Coll([drc]), airWires=Coll([aw]),
+                       elements=Coll([el]), signals=Coll([sig]), classes=Coll([cls]),
+                       variantDefs=Coll([vd]))
+        self.sch.linkedBoard, self.brd.linkedSchematic = self.brd, self.sch
+
+        def run_drc(*args):
+            self.calls.append(("runDrc", args))
+            self.brd.checked = True
+        self.brd.runDrc = run_drc
+
+        cmds = []
+
+        def execute(ci):
+            self.calls.append(("executeCommands", list(cmds)))
+            self.sch.checked = True
+            return Obj(success=True, startedCommandCount=len(cmds),
+                       commandResults=[Obj(command=c, status=0, messages=[]) for c in cmds])
+        self.sch.createCommandInput = lambda: Obj(add=cmds.append)
+        self.sch.executeCommands = execute
+
+        doc = Obj(name="demo " + ("sch" if active == "Schematic" else "brd"),
+                  objectType=f"adsk::electron::{active}Document", isModified=False)
+        self.app = Obj(version="2707.1.23", activeDocument=doc, documents=Coll([doc]))
+
+    def install(self, monkeypatch):
+        adsk = types.ModuleType("adsk")
+        core, electron = types.ModuleType("adsk.core"), types.ModuleType("adsk.electron")
+        core.Application = Obj(get=lambda: self.app)
+        electron.Units = Obj(u2mm=lambda v: v / 320000.0)
+        electron.SchematicDocument = Obj(cast=lambda d: Obj(schematic=self.sch))
+        electron.BoardDocument = Obj(cast=lambda d: Obj(board=self.brd))
+        adsk.core, adsk.electron = core, electron
+        for name, mod in (("adsk", adsk), ("adsk.core", core), ("adsk.electron", electron)):
+            monkeypatch.setitem(sys.modules, name, mod)
+
+    def run(self, source, mark):
+        ns: dict = {}
+        exec(compile(source, "<script>", "exec"), ns)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ns["run"](None)
+        return fs.parse_marked(buf.getvalue(), mark)
+
+
+@pytest.mark.parametrize("active", ["Schematic", "Board"])
+def test_supplement_script_logic(monkeypatch, active):
+    fusion = FakeFusion(active)
+    fusion.install(monkeypatch)
+    out = fusion.run(fs.supplement_script(None), fs.MARK_SUPP)
+    assert out["missing"] == [] and out["errors"] == []
+    sch, brd = out["schematic"], out["board"]          # both, from either tab
+    assert sch["classes"][0] == {"number": 0, "name": "default", "width_mm": 0.25,
+                                 "drill_mm": 0.4, "clearance_mm": 0.2}   # 320,000 / mm
+    assert sch["active_variant"] == "LITE"
+    assert sch["part_variants"]["U1"][0]["populate"] is False
+    assert sch["pins"] == [["U1", "U1", "G$1", "OUT", ["1"], "SIG", False, 2, 1, ""],
+                           ["U1", "U1", "G$1", "NC", ["8"], None, True, 0, 1, ""]]
+    assert sch["unconnect_mark_count"] == 1
+    air = brd["airwires"][0]
+    assert air["from"] == {"ref": "U1", "pad": "1", "name": "U1.1"} and air["to"] is None
+    assert air["length_mm"] == pytest.approx(2.236069) and air["y2_mm"] == 2.0
+    assert brd["elements"] == {"U1": [False, True]}
+    assert brd["signals"]["SIG"]["total_length_mm"] == 10.0
+    assert fusion.calls == []                           # read-only: nothing was invoked
+    # and the exporter accepts exactly this output
+    doc = fx.apply_schematic_supplement(
+        {"components": [{"ref": "U1", "populate": False}], "nets": [], "analysis": {}},
+        dict(out, available=True), "C:/T/demo sch.sch")
+    assert doc["analysis"]["unconnected_pins"][0]["marked_intentional"] is True
+
+
+def test_supplement_script_reports_a_closed_board_tab(monkeypatch):
+    fusion = FakeFusion("Schematic")
+    fusion.install(monkeypatch)
+
+    class NoBoard(Obj):
+        @property
+        def linkedBoard(self):
+            raise RuntimeError("InternalValidationError : boardDoc")
+    fusion.sch = NoBoard(**{k: v for k, v in fusion.sch.__dict__.items()
+                            if k != "linkedBoard"})
+    out = fusion.run(fs.supplement_script(None), fs.MARK_SUPP)
+    assert "board" not in out and "boardDoc" in out["linked_board_error"]
+    assert out["schematic"]["counts"]["parts"] == 1
+
+
+def test_supplement_script_lists_members_an_older_build_lacks(monkeypatch):
+    fusion = FakeFusion("Schematic")
+    fusion.install(monkeypatch)
+    for pin in fusion.sch.sheets.item(0).instances.item(0).pins.xs:
+        del pin.padNumbers, pin.isUnconnectMarked
+    del fusion.brd.airWires
+    out = fusion.run(fs.supplement_script(None), fs.MARK_SUPP)
+    assert {"Obj.padNumbers", "Obj.isUnconnectMarked", "Obj.airWires"} <= set(out["missing"])
+    assert out["schematic"]["pins"][0][4] == [] and out["board"]["airwires"] == []
+
+
+def test_run_drc_script_never_passes_a_rules_file(monkeypatch):
+    fusion = FakeFusion("Board")
+    fusion.install(monkeypatch)
+    out = fusion.run(fs.run_drc_script(), fs.MARK_DRC)
+    assert fusion.calls == [("runDrc", ())]
+    assert out["ran"] is True and out["checked_before"] is False and out["checked_after"] is True
+    assert out["modified_by_drc"] == [] and out["pours"] == 1 and out["pours_unfilled"] == 1
+    assert out["errors"][0]["type"] == 4 and out["errors"][0]["description"] == "Air Wire"
+
+
+def test_erc_script_reads_only_unless_asked_to_run(monkeypatch):
+    fusion = FakeFusion("Board")                        # from the board tab
+    fusion.install(monkeypatch)
+    out = fusion.run(fs.erc_script(False), fs.MARK_ERC)
+    assert fusion.calls == [] and out["ran"] is False and out["checked_after"] is False
+    assert out["errors"][0]["s"] == ["U2", "VCC", "3V3", "", "", ""]
+    assert out["errors"][0]["x_mm"] == 1.0 and out["errors"][0]["y_mm"] == 2.0
+    out = fusion.run(fs.erc_script(True), fs.MARK_ERC)
+    assert fusion.calls == [("executeCommands", ["ERC;"])]
+    assert out["ran"] is True and out["checked_after"] is True
+    assert out["command_status"] == [[0, []]]
