@@ -533,3 +533,149 @@ def test_new_length_fields_are_converted_from_the_grid_unit():
     assert r["end_point_y"] == pytest.approx(1.27)
     assert r["thermal_width"] == pytest.approx(0.254)
     assert r["angle"] == 90
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: fresh DRC (opt-in), ERC export
+# ---------------------------------------------------------------------------
+
+class MarkBridge(TableBridge):
+    """TableBridge whose scripts answer by the marker they would print."""
+
+    def __init__(self, tables, answers):
+        super().__init__(tables, supplement=None)
+        self.answers = answers          # {marker: payload dict | None (= refused)}
+
+    def execute_script(self, src):
+        self.scripts.append(src)
+        if "THOMSONLINT_DOC" in src:
+            return {"success": True, "message": 'THOMSONLINT_DOC {"name": "demo", '
+                                                '"unsaved_changes": false}'}
+        for mark, payload in self.answers.items():
+            if mark.strip() in src and "_tl_emit(\"" + mark in src:
+                if payload is None:
+                    break
+                return {"success": True, "message": mark + json.dumps(payload)}
+        return {"success": False, "error": "Cannot perform 'script' while a "
+                                           "command dialog is open"}
+
+
+ERC_ROWS = [{"code": 104, "description": "POWER pin U2 VCC connected to 3V3", "type": 1,
+             "state": 0, "layer": 0, "sheet": 1, "x_mm": 165.1, "y_mm": 96.52,
+             "signature": "s", "module": "", "s": ["U2", "VCC", "3V3", "", "", ""]}]
+
+
+def test_erc_export_reads_existing_results_without_running_anything():
+    bridge = MarkBridge(sch_tables(), {fs.MARK_ERC: {
+        "ran": False, "checked_before": False, "checked_after": False, "errors": ERC_ROWS}})
+    erc = fx.Exporter(bridge).gather_erc()
+    assert erc["ran_at_capture"] is False and erc["results_current"] is False
+    assert erc["errors"] == [{
+        "code": 104, "description": "POWER pin U2 VCC connected to 3V3",
+        "type": "warning", "state": "active", "sheet": 1, "x_mm": 165.1, "y_mm": 96.52,
+        "details": ["U2", "VCC", "3V3"], "signature": "s"}]
+    assert "erc_run" not in erc
+    assert "if False:" in bridge.scripts[-1]      # the ERC; branch is compiled out
+
+
+def test_run_erc_is_opt_in_and_recorded():
+    bridge = MarkBridge(sch_tables(), {fs.MARK_ERC: {
+        "ran": True, "checked_before": False, "checked_after": True, "seconds": 0.08,
+        "modified_by_erc": [], "command_status": [[0, []]], "errors": ERC_ROWS}})
+    erc = fx.Exporter(bridge).gather_erc(run=True)
+    assert "if True:" in bridge.scripts[-1] and 'ci.add("ERC;")' in bridge.scripts[-1]
+    assert erc["ran_at_capture"] is True and erc["results_current"] is True
+    assert erc["erc_run"]["seconds"] == 0.08
+    assert "ERC run by this capture" in erc["source"]
+
+
+def test_no_erc_file_when_the_script_channel_is_latched(capsys):
+    exp = fx.Exporter(MarkBridge(sch_tables(), {fs.MARK_ERC: None}))
+    assert exp.gather_erc() is None
+    assert capsys.readouterr().err == ""
+    assert exp.gather_erc(run=True) is None
+    assert "--run-erc did not run" in capsys.readouterr().err
+
+
+def test_run_drc_exports_fresh_results():
+    t = brd_tables()
+    t["electronics.Board"][0]["checked"] = True          # what runDrc leaves
+    bridge = MarkBridge(t, {fs.MARK_DRC: {
+        "ran": True, "seconds": 0.036, "checked_before": False, "checked_after": True,
+        "error_count_before": 2, "modified_by_drc": [], "pours": 5, "pours_unfilled": 5,
+        "errors": []}})
+    drc = fx.Exporter(bridge, use_supplement=False).gather_drc_fresh()
+    src = bridge.scripts[-1]
+    assert "brd.runDrc()" in src and "runDrc(" not in src.replace("brd.runDrc()", "")
+    assert drc["ran_at_capture"] is True and drc["results_current"] is True
+    assert "DRC run by this capture" in drc["source"]
+    assert drc["drc_run"] == {"ran": True, "seconds": 0.036, "checked_before": False,
+                              "checked_after": True, "error_count_before": 2,
+                              "modified_by_drc": [], "pours": 5, "pours_unfilled": 5}
+    assert drc["error_count"] == 2                        # rows, mm-normalised
+
+
+def test_run_drc_refused_falls_back_and_says_so(capsys):
+    bridge = MarkBridge(brd_tables(), {fs.MARK_DRC: None})
+    drc = fx.Exporter(bridge, use_supplement=False).gather_drc_fresh()
+    assert drc["ran_at_capture"] is False and drc["results_current"] is False
+    assert drc["drc_run"]["ran"] is False
+    assert "command dialog" in drc["drc_run"]["reason"]
+    assert "existing DRC results" in capsys.readouterr().err
+
+
+def test_run_drc_reports_a_build_that_marks_the_board_modified(capsys):
+    bridge = MarkBridge(brd_tables(), {fs.MARK_DRC: {
+        "ran": True, "modified_by_drc": ["demo brd"], "errors": []}})
+    fx.Exporter(bridge, use_supplement=False).gather_drc_fresh()
+    assert "marked these documents modified: demo brd" in capsys.readouterr().err
+
+
+def _args(tmp_path, **over):
+    from types import SimpleNamespace
+    base = dict(out=str(tmp_path / "out"), design=None, exports_root=str(tmp_path),
+                archive_kinds=("sch", "brd", "review"), share=str(tmp_path / "share"),
+                run_drc=False, run_erc=False, no_supplement=False, _resolved_out=None)
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def test_sch_and_brd_verbs_write_the_new_files(tmp_path):
+    tables = dict(sch_tables(), **brd_tables())
+    tables["electronics.Package"] = [{"object_id": 40, "name": "PKG"}]
+    bridge = MarkBridge(tables, {
+        fs.MARK_SUPP: make_supplement(),
+        fs.MARK_ERC: {"ran": False, "checked_after": True, "errors": []},
+        fs.MARK_DRC: {"ran": True, "modified_by_drc": [], "errors": []}})
+    exp = fx.Exporter(bridge, share=str(tmp_path / "share"))
+    args = _args(tmp_path, run_drc=True)
+    fx.cmd_sch(exp, args)
+    fx.cmd_brd(exp, args)
+    out = tmp_path / "out"
+    names = sorted(p.name for p in out.iterdir())
+    assert names == ["demo_brd-thomson-export-brd.json", "demo_brd-thomson-export-drc.json",
+                     "demo_brd-thomson-export-stack.json", "demo_sch-thomson-export-erc.json",
+                     "demo_sch-thomson-export-sch.json"]
+    sch = json.loads((out / "demo_sch-thomson-export-sch.json").read_text(encoding="utf-8"))
+    assert sch["project"]["document"]["fusion_build"] == "2707.1.23"
+    assert sch["supplement"]["available"] is True
+    brd = json.loads((out / "demo_brd-thomson-export-brd.json").read_text(encoding="utf-8"))
+    assert brd["document"]["fusion_build"] == "2707.1.23"
+    assert len(brd["analysis"]["airwires"]) == 2
+    drc = json.loads((out / "demo_brd-thomson-export-drc.json").read_text(encoding="utf-8"))
+    assert drc["ran_at_capture"] is True
+    # one supplement script for both verbs
+    assert sum("THOMSONLINT_SUPP" in s for s in bridge.scripts) == 1
+
+
+def test_erc_file_is_archived_and_counts_as_a_design_input(tmp_path):
+    import validate_findings as vf
+    d = tmp_path / "d"
+    d.mkdir()
+    for n in ("d_sch-thomson-export-sch.json", "d_sch-thomson-export-erc.json"):
+        (d / n).write_text("{}", encoding="utf-8")
+    assert [p.name for p in vf.list_design_inputs(d)] == [
+        "d_sch-thomson-export-erc.json", "d_sch-thomson-export-sch.json"]
+    moved = fx.archive_previous(d, "d", fx.ARCHIVE_KINDS["sch"], "s")
+    assert sorted(p.name for p in moved) == ["d_sch-thomson-export-erc.json",
+                                             "d_sch-thomson-export-sch.json"]

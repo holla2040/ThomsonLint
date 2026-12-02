@@ -11,7 +11,7 @@ post-``RUN`` dialog latch never arms: the whole capture is zero-Escape.
 
 Verbs (run with the wanted editor's design open; the tool switches tabs):
 
-    python tools/fusion_export.py sch      # -sch.json
+    python tools/fusion_export.py sch      # -sch.json (+ -erc.json)
     python tools/fusion_export.py brd      # -brd.json + -stack.json (+ -drc.json)
     python tools/fusion_export.py images   # schematic + board PNG passes
     python tools/fusion_export.py all      # everything
@@ -311,7 +311,7 @@ def design_key(name: str) -> str:
 # is read or cited; user-supplied datasheets (PDFs) never move. The timestamp
 # names the archived run (its capture time), not the moment it was moved.
 ARCHIVE_PATTERNS = {
-    "sch": ("*-thomson-export-sch.json",),
+    "sch": ("*-thomson-export-sch.json", "*-thomson-export-erc.json"),
     "brd": ("*-thomson-export-brd.json", "*-thomson-export-stack.json",
             "*-thomson-export-drc.json"),
     "images": ("*-img-*.png",),
@@ -1417,6 +1417,98 @@ class Exporter:
             "errors": errors,
         }
 
+    def run_drc(self) -> dict:
+        """Run a full DRC in Fusion (opt-in, ``--run-drc``); returns what happened.
+
+        ``Board.runDrc()`` with **no rules file** — a rules file would replace
+        the board's own rules. Measured on 2707.1.23 (probe, eight runs, up to
+        246 parts): 0.02-0.24 s, no dialog, ``isModified`` stays false,
+        approved errors stay approved, pours are not refilled. The result
+        records ``modified_by_drc`` so a build that behaves differently shows.
+        """
+        return fusion_scripts.run_script(
+            self.bridge, fusion_scripts.run_drc_script(), fusion_scripts.MARK_DRC)
+
+    def gather_drc_fresh(self) -> dict | None:
+        """``--run-drc``: run the DRC, then export the results it left.
+
+        If the run is refused (latch, older build) the export falls back to
+        the existing results and says so in ``drc_run``.
+        """
+        run = self.run_drc()
+        ran = bool(run.get("available") and run.get("ran"))
+        self.ensure_board()
+        try:
+            rows = self._read("electronics.Error")
+        except (BridgeError, ValueError, KeyError):
+            return None
+        doc = self._drc_doc(rows, ran_at_capture=ran)
+        info = {"ran": ran}
+        for key in ("reason", "seconds", "checked_before", "checked_after",
+                    "error_count_before", "modified_by_drc", "pours",
+                    "pours_unfilled", "fusion_build"):
+            if key in run:
+                info[key] = run[key]
+        if run.get("modified_by_drc"):
+            print("warning: running DRC marked these documents modified: "
+                  + ", ".join(run["modified_by_drc"]), file=sys.stderr)
+        if not ran:
+            print(f"warning: --run-drc did not run ({info.get('reason', 'unknown')}); "
+                  "exporting Fusion's existing DRC results", file=sys.stderr)
+        doc["drc_run"] = info
+        return doc
+
+    def gather_erc(self, run: bool = False) -> dict | None:
+        """Fusion's ERC results for the schematic, or None if unavailable.
+
+        Reads ``Schematic.errors`` through a script (works from any tab of the
+        design). ``run=True`` (``--run-erc``) first dispatches ``ERC;`` through
+        ``executeCommands`` — there is no ``runErc()`` in the API. Without it
+        the list is whatever the last ERC in Fusion left; ``results_current``
+        (``Schematic.checked``) says whether that is still current.
+        """
+        res = fusion_scripts.run_script(
+            self.bridge, fusion_scripts.erc_script(run), fusion_scripts.MARK_ERC)
+        if not res.get("available") or "errors" not in res:
+            if run:
+                print(f"warning: --run-erc did not run "
+                      f"({res.get('reason', 'unknown')})", file=sys.stderr)
+            return None
+        if res.get("modified_by_erc"):
+            print("warning: running ERC marked these documents modified: "
+                  + ", ".join(res["modified_by_erc"]), file=sys.stderr)
+        errors = [{
+            "code": e.get("code"),
+            "description": e.get("description", ""),
+            "type": drc_type_name({"description": e.get("description", ""),
+                                   "type": e.get("type")}),
+            "state": DRC_STATE.get(e.get("state"), e.get("state")),
+            "sheet": e.get("sheet"),
+            "x_mm": r4(e.get("x_mm") or 0.0),
+            "y_mm": r4(e.get("y_mm") or 0.0),
+            # The message parameters (part, pin, net ... in an order that
+            # depends on the error code). DRC errors have none.
+            "details": [x for x in (e.get("s") or []) if x],
+            "signature": e.get("signature", ""),
+        } for e in res["errors"]]
+        doc = {
+            "version": VERSION,
+            "generated": self._now(),
+            "source": ("fusion Schematic.errors (ERC run by this capture)"
+                       if res.get("ran") else
+                       "fusion Schematic.errors (last ERC run in Fusion)"),
+            "ran_at_capture": bool(res.get("ran")),
+            "results_current": res.get("checked_after"),
+            "error_count": len(errors),
+            "active_count": sum(e["state"] == "active" for e in errors),
+            "errors": errors,
+        }
+        if run:
+            doc["erc_run"] = {k: res[k] for k in ("ran", "reason", "seconds",
+                                                  "checked_before", "modified_by_erc",
+                                                  "command_status") if k in res}
+        return doc
+
     # -- images ------------------------------------------------------------
 
     def images_schematic(self, prefix_local: str, dpi: int) -> list[str]:
@@ -1626,6 +1718,10 @@ def cmd_sch(exp: Exporter, args) -> None:
     doc["project"]["document"] = info
     name = _design_name(exp, board_side=False)
     _record(args, out / f"{name}-thomson-export-sch.json", doc, info)
+    if exp.use_supplement:
+        erc = exp.gather_erc(run=getattr(args, "run_erc", False))
+        if erc is not None:
+            _write_json(erc, out / f"{name}-thomson-export-erc.json")
 
 
 def cmd_brd(exp: Exporter, args) -> None:
@@ -1639,7 +1735,7 @@ def cmd_brd(exp: Exporter, args) -> None:
     name = _design_name(exp, board_side=True)
     _record(args, out / f"{name}-thomson-export-brd.json", brd, info)
     _write_json(stack, out / f"{name}-thomson-export-stack.json")
-    drc = exp.gather_drc()
+    drc = exp.gather_drc_fresh() if getattr(args, "run_drc", False) else exp.gather_drc()
     if drc is not None:
         _write_json(drc, out / f"{name}-thomson-export-drc.json")
 
@@ -1715,6 +1811,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--brd-dpi", type=int, default=1200)
     p.add_argument("--skip-images", action="store_true",
                    help="'all' verb: JSON only")
+    p.add_argument("--run-drc", action="store_true",
+                   help="run a full DRC in Fusion (Board.runDrc(), never with a "
+                        "rules file) before exporting its results; without "
+                        "this the DRC export is whatever Fusion already has")
+    p.add_argument("--run-erc", action="store_true",
+                   help="run ERC in Fusion (the ERC; command) before exporting "
+                        "its results")
     p.add_argument("--no-supplement", action="store_true",
                    help="row reads only: skip the read-only in-Fusion script "
                         "that adds pin maps, unconnected pins and airwire "

@@ -472,6 +472,9 @@ Answer these in the chat and Claude will proceed with the full review.
 | `components[].populate`, `locked` | brd | populate state and placement lock from the board side |
 | `results_current`, `ran_at_capture`, `airwire_count` | drc | whether a full DRC ran since the last edit |
 | `supplement`, `document.fusion_build` | sch, brd | which Fusion build wrote the export and which optional data it could provide |
+| `*-thomson-export-erc.json` | new file | Fusion's ERC results for the schematic, with `results_current` |
+
+`python tools/fusion_export.py all --run-drc --run-erc` makes Fusion run a full DRC (with the board's own rules) and the ERC before exporting; without the flags the exports carry the results Fusion already has.
 
 The pin map, unconnected pins and airwire end pads come from a read-only script that runs inside Fusion (`tools/fusion_scripts.py`); `--no-supplement` turns it off.
 

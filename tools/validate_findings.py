@@ -44,6 +44,7 @@ DESIGN_INPUT_SUFFIXES = (
     "-thomson-export-brd.json",
     "-thomson-export-stack.json",
     "-thomson-export-drc.json",
+    "-thomson-export-erc.json",
 )
 
 
