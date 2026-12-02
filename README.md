@@ -458,6 +458,23 @@ Answer these in the chat and Claude will proceed with the full review.
 - Copper pours and ground plane layers
 - Components near board edges
 
+**Added with Fusion 2707.1.23 (direct capture, export version 1.1).** All of these are additive; on an older Fusion build, or from the ULP, they are absent or `null`, and each export's `supplement` block says what was available.
+
+| Field | File | Meaning |
+|---|---|---|
+| `components[].pin_map` | sch | pin name → pad numbers; the pad numbers are the `pads[].name` values of the same part in the board export |
+| `analysis.unconnected_pins[]` | sch | pins on no net at all, with `marked_intentional` for the designer's no-connect marks |
+| `project.variant`, `project.variants[]` | sch | the active assembly variant |
+| `components[].populate`, `not_populated_because`, `variants[]` | sch | populate state, now including the active variant |
+| `nets[].class.clearance_mm` | sch | the net class's clearance (was always `null`) |
+| `analysis.airwires[]`, `signals[].airwire_count` | brd | each unrouted connection with both end pads and its length |
+| `signals[].routed_length_mm`, `fusion_total_length_mm`, `vias[]` | brd | arc-true trace length, Fusion's own total (adds the board thickness per via), via layer spans |
+| `components[].populate`, `locked` | brd | populate state and placement lock from the board side |
+| `results_current`, `ran_at_capture`, `airwire_count` | drc | whether a full DRC ran since the last edit |
+| `supplement`, `document.fusion_build` | sch, brd | which Fusion build wrote the export and which optional data it could provide |
+
+The pin map, unconnected pins and airwire end pads come from a read-only script that runs inside Fusion (`tools/fusion_scripts.py`); `--no-supplement` turns it off.
+
 ---
 
 ## 8. Development Setup
