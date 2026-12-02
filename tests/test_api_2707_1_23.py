@@ -707,3 +707,14 @@ def test_design_names_with_dots_still_match(name):
     supp["schematic"]["name"] = "my.design sch"
     doc = fx.apply_schematic_supplement(sch_doc(), supp, name)
     assert doc["supplement"]["available"] is True
+
+
+def test_commands_script_is_valid_and_keeps_quotes_and_backslashes():
+    # Unused by the capture so far (the image chain still goes through
+    # Electron.run); kept compiling so the replacement is ready.
+    cmds = ["DISPLAY NONE 20 21;", r"EXPORT IMAGE 'C:\Users\x\a b.png' 300;"]
+    src = fs.commands_script(cmds, target="board")
+    compile(src, "<script>", "exec")
+    assert repr(cmds) in src and "__TL_" not in src
+    with pytest.raises(ValueError):
+        fs.commands_script(cmds, target="design")
