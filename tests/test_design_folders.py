@@ -92,6 +92,40 @@ def test_archive_only_the_kinds_this_verb_rewrites(tmp_path):
     assert sch.is_file() and not brd.exists()
 
 
+def test_history_folder_is_named_after_the_archived_run(tmp_path):
+    # Issue #24: the folder used to carry the time of the move, so the
+    # previous run looked like today's.
+    out = tmp_path / "d"
+    _touch(out / "d-thomson-export-brd.json",
+           json.dumps({"export_date": "11/30/2026 9:47 PM"}))
+    _touch(out / "d-thomson-export-sch.json",
+           json.dumps({"export_date": "11/30/2026 9:48 PM"}))
+    _touch(out / "d-findings.json")
+    moved = fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["all"])
+    assert {p.parent.name for p in moved} == {"20261130-214700"}
+
+
+def test_history_folder_falls_back_to_file_time(tmp_path):
+    out = tmp_path / "d"
+    f = _touch(out / "d-findings.json")
+    t = 1764567000  # fixed mtime
+    os.utime(f, (t, t))
+    moved = fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["all"])
+    import time as _t
+    assert moved[0].parent.name == _t.strftime("%Y%m%d-%H%M%S", _t.localtime(t))
+
+
+def test_history_folder_never_merges_into_an_existing_one(tmp_path):
+    out = tmp_path / "d"
+    doc = json.dumps({"export_date": "11/30/2026 9:47 PM"})
+    _touch(out / "d-thomson-export-brd.json", doc)
+    fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["brd"])
+    _touch(out / "d-thomson-export-brd.json", doc)
+    moved = fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["brd"])
+    assert moved[0].parent.name == "20261130-214700-2"
+    assert (out / "history" / "20261130-214700" / "d-thomson-export-brd.json").is_file()
+
+
 def test_archive_on_empty_or_missing_folder(tmp_path):
     assert fx.archive_previous(tmp_path / "nope", "d", ("sch",), "s") == []
     (tmp_path / "e").mkdir()

@@ -292,7 +292,8 @@ def design_key(name: str) -> str:
 
 # Files a capture or review generates. At the start of a run the previous
 # run's copies move to <design folder>/history/<timestamp>/ so nothing stale
-# is read or cited; user-supplied datasheets (PDFs) never move.
+# is read or cited; user-supplied datasheets (PDFs) never move. The timestamp
+# names the archived run (its capture time), not the moment it was moved.
 ARCHIVE_PATTERNS = {
     "sch": ("*-thomson-export-sch.json",),
     "brd": ("*-thomson-export-brd.json", "*-thomson-export-stack.json",
@@ -302,12 +303,42 @@ ARCHIVE_PATTERNS = {
 }
 
 
-def archive_previous(out: Path, key: str, kinds: tuple[str, ...], stamp: str) -> list[Path]:
+EXPORT_DATE_FMT = "%m/%d/%Y %I:%M %p"   # Exporter._now(), local time
+
+
+def run_stamp(files: list[Path]) -> str:
+    """History folder name for an earlier run: when that run was captured.
+
+    Uses the earliest ``export_date`` in the run's export JSONs (minute
+    resolution, local time). Without a readable one (only findings/report or
+    images left), falls back to the earliest file modification time.
+    """
+    dates = []
+    for f in files:
+        if not f.name.endswith(".json") or "-thomson-export-" not in f.name:
+            continue
+        try:
+            # ULP exports are Latin-1; export_date is ASCII either way.
+            doc = json.loads(f.read_bytes().decode("latin-1"))
+            dates.append(time.strptime(doc["export_date"], EXPORT_DATE_FMT))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if dates:
+        return time.strftime("%Y%m%d-%H%M00", min(dates, key=time.mktime))
+    return time.strftime("%Y%m%d-%H%M%S",
+                         time.localtime(min(f.stat().st_mtime for f in files)))
+
+
+def archive_previous(out: Path, key: str, kinds: tuple[str, ...],
+                     stamp: str | None = None) -> list[Path]:
     """Move this design's earlier generated files into ``out/history/<stamp>/``.
 
     Only files whose names start with ``key`` followed by ``-`` or ``_`` are
     touched, so a shared (legacy flat) folder never loses another design's
-    files. ``preview/`` moves with the images. Returns the moved paths.
+    files. ``preview/`` moves with the images. ``stamp`` defaults to the
+    archived run's capture time (``run_stamp``); an existing folder of that
+    name gets a ``-2``, ``-3``... sibling instead of being merged into.
+    Returns the moved paths.
     """
     if not out.is_dir():
         return []
@@ -321,9 +352,13 @@ def archive_previous(out: Path, key: str, kinds: tuple[str, ...], stamp: str) ->
                     if p.is_file() and prefix_ok(p.name)]
     if not victims:
         return []
-    dest = out / "history" / stamp
+    victims = sorted(set(victims))
+    base = stamp or run_stamp(victims)
+    dest, n = out / "history" / base, 2
+    while dest.exists():
+        dest, n = out / "history" / f"{base}-{n}", n + 1
     moved = []
-    for src in sorted(set(victims)):
+    for src in victims:
         rel = src.relative_to(out)
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1208,10 +1243,11 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
         key = args.design or design_key(_design_name(exp, board_side))
         out = Path(args.out) if args.out else Path(args.exports_root) / key
         out.mkdir(parents=True, exist_ok=True)
-        moved = archive_previous(out, key, args.archive_kinds, args.stamp)
+        moved = archive_previous(out, key, args.archive_kinds)
         if moved:
-            print(f"moved {len(moved)} file(s) from the previous run to "
-                  f"{out / 'history' / args.stamp}")
+            hist = out / "history"
+            dest = hist / moved[0].relative_to(hist).parts[0]
+            print(f"moved {len(moved)} file(s) from the previous run to {dest}")
         args._resolved_out = out
         args._written = []
     return args._resolved_out
@@ -1345,7 +1381,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.verb == "all" and args.skip_images:
         kinds = tuple(k for k in kinds if k != "images")
     args.archive_kinds = kinds
-    args.stamp = time.strftime("%Y%m%d-%H%M%S")
 
     exp = Exporter(FusionBridge(host=args.fusion_host))
     try:

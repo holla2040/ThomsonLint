@@ -13,7 +13,7 @@ This document is the single source of truth for how a ThomsonLint review is cond
 
 Every design has its own folder, `exports/<design>/`, created by `tools/fusion_export.py` (and `tools/kicad-export.py`) and named after the design minus a trailing `sch` / `brd` (so `comet sch` + `comet brd` land in `exports/comet/`). **Throughout this document, `exports/` means that design folder:** the exports, the datasheets you fetch, the findings file and the HTML report all go there. A legacy flat `exports/` (files directly inside it, e.g. from the manual ULP path) still works; then the design folder is `exports/` itself.
 
-- `history/<timestamp>/` holds earlier runs: each capture moves the previous run's generated files there so nothing stale is read. **Never read or cite anything under `history/`.**
+- `history/<timestamp>/` holds earlier runs: each capture moves the previous run's generated files there so nothing stale is read (the timestamp is that earlier run's capture time). **Never read or cite anything under `history/`.**
 - `preview/` holds reviewer-sized copies of the PNG renders (the full-size files can be tens of MB). **View the preview copy, cite the full-size file** (`exports/<design>/<name>.png`) in `evidence[].source`.
 - **Never write working files outside the repository** — no `/tmp`, no scratch copies in your home directory. If you need an intermediate file, put it in the design folder. Reading outside the repo makes Claude Code stop and ask for permission, which breaks unattended runs.
 

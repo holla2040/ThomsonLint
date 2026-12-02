@@ -134,7 +134,7 @@ Framework knowledge (loaded by the AI per Step 1 of [REVIEWER_INSTRUCTIONS.md](.
 -   [examples/examples.json](./examples/examples.json) — worked examples mapped to rules
 -   [docs/AI_Hardware_Design_Review_KnowledgeBase.md](./docs/AI_Hardware_Design_Review_KnowledgeBase.md) — explanations and appendices
 
-Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`) and `tools/kicad-export.py` create it, named after the design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`), so reviews of different designs never mix and nothing needs deleting between them. Each capture first moves the previous run's generated files (exports, images, findings, report) to `exports/<design>/history/<timestamp>/`; datasheets you added stay put. Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
+Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`) and `tools/kicad-export.py` create it, named after the design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`), so reviews of different designs never mix and nothing needs deleting between them. Each capture first moves the previous run's generated files (exports, images, findings, report) to `exports/<design>/history/<timestamp>/`, named after when that earlier run was captured (not when it was moved); datasheets you added stay put. Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
 
 Design data (in the design folder):
 
