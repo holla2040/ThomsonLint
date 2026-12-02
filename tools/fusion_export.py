@@ -461,10 +461,17 @@ def rows_to_mm(rows: list[dict], unit: str | None) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def _file_stem(path: str) -> str:
-    stem = (path or "").replace("\\", "/").rsplit("/", 1)[-1]
-    if "." in stem[1:]:
-        stem = stem.rsplit(".", 1)[0]
-    return stem.strip()
+    """'C:/…/my.design sch.sch' and 'my.design sch' both give 'my.design sch'.
+
+    Only a known electronics extension is stripped: Fusion reports a drawing
+    sometimes as its temp-file path and sometimes as the bare document name,
+    and a design name may itself contain a dot.
+    """
+    stem = (path or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    for ext in (".sch", ".brd", ".fsch", ".fbrd"):
+        if stem.lower().endswith(ext) and len(stem) > len(ext):
+            return stem[: -len(ext)].strip()
+    return stem
 
 
 def _supplement_block(supp: dict, section: str, row_name: str) -> tuple[dict, dict | None]:
@@ -1714,9 +1721,7 @@ def check_read_source(info: dict, row_name: str) -> None:
     """
     if not info.get("available") or not info.get("name") or not row_name:
         return
-    stem = row_name.replace("\\", "/").rsplit("/", 1)[-1]
-    if "." in stem[1:]:
-        stem = stem.rsplit(".", 1)[0]
+    stem = _file_stem(row_name)
     info["read_source"] = stem
     info["read_source_matches"] = stem.strip().lower() == info["name"].strip().lower()
     if not info["read_source_matches"]:

@@ -697,3 +697,13 @@ def test_board_pads_carry_their_schematic_pin_names():
     near = doc["analysis"]["decoupling_proximity"]
     assert near[0]["ic_pin_name"] == "IN+" and "ic_pin_name" not in near[1]
     assert doc["supplement"]["pads_with_pin_names"] == 4
+
+
+@pytest.mark.parametrize("name", ["C:/T/sch-1/my.design sch.sch", "my.design sch",
+                                  r"C:\T\sch-1\my.design sch.sch", " my.design sch "])
+def test_design_names_with_dots_still_match(name):
+    assert fx._file_stem(name) == "my.design sch"
+    supp = make_supplement()
+    supp["schematic"]["name"] = "my.design sch"
+    doc = fx.apply_schematic_supplement(sch_doc(), supp, name)
+    assert doc["supplement"]["available"] is True
