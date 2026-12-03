@@ -629,6 +629,96 @@
           "Use a level translator, or a divider on the 5 V-to-3.3 V line and a MOSFET with pull-up on the 3.3 V-to-5 V line."
         ]
       }
+    },
+    {
+      "id": "EX_PWR_008",
+      "title": "Li-ion charger with its thermistor input tied to a fixed resistor",
+      "description": "A single-cell Li-ion product uses a linear charger IC, but the TS pin is tied to a fixed 10k resistor to ground instead of a thermistor on the cell. The bare cell has no protection IC.",
+      "triggered_rules": [
+        "PWR_BATT_001"
+      ],
+      "expected_issue": {
+        "rule_id": "PWR_BATT_001",
+        "severity": "Critical",
+        "domain": "Power",
+        "summary": "The fixed resistor makes the charger see a constant room temperature, so it will charge below freezing and when the cell is hot; with no protection circuit, nothing stops over-discharge or a short.",
+        "recommended_actions": [
+          "Connect TS to an NTC thermistor in contact with the cell and verify the charge-temperature window.",
+          "Use a protected pack, or add a protection IC and FETs to the bare cell."
+        ]
+      }
+    },
+    {
+      "id": "EX_COMP_004",
+      "title": "LDO output capacitor below minimum at DC bias",
+      "description": "A 5 V LDO output uses a single 10 uF, 6.3 V, 0603 X5R capacitor. The LDO datasheet requires at least 4.7 uF effective output capacitance for stability.",
+      "triggered_rules": [
+        "COMP_CAP_007"
+      ],
+      "expected_issue": {
+        "rule_id": "COMP_CAP_007",
+        "severity": "Major",
+        "domain": "Component",
+        "summary": "At 5 V bias the part delivers roughly 3 uF, below the regulator's 4.7 uF minimum, so the LDO may oscillate.",
+        "recommended_actions": [
+          "Check the manufacturer's DC bias curve at 5 V and choose a larger package or higher-voltage part, or add a second capacitor, so effective capacitance meets the minimum."
+        ]
+      }
+    },
+    {
+      "id": "EX_PWR_009",
+      "title": "AMS1117 on the always-on rail of a sleeping battery product",
+      "description": "A battery sensor that sleeps most of the time powers its MCU from an AMS1117 on a 1,000 mAh cell, with a 100k/100k battery-sense divider permanently connected.",
+      "triggered_rules": [
+        "PWR_IQ_001",
+        "COMP_REG_001"
+      ],
+      "expected_issue": {
+        "rule_id": "PWR_IQ_001",
+        "severity": "Major",
+        "domain": "Power",
+        "summary": "The AMS1117's ~5 mA quiescent current alone drains the battery in about 8 days regardless of how well the MCU sleeps; the divider adds a constant ~20 uA.",
+        "recommended_actions": [
+          "Replace the AMS1117 with a regulator drawing about 1 uA quiescent.",
+          "Switch the divider with a FET or raise its value, then measure sleep current on the prototype."
+        ]
+      }
+    },
+    {
+      "id": "EX_PWR_010",
+      "title": "Unprotected 5 V barrel-jack input",
+      "description": "A 5 V product takes power from a standard barrel jack straight into its 3.3 V regulator and USB-powered peripherals, with no diode, MOSFET, TVS, or fuse.",
+      "triggered_rules": [
+        "PWR_INPUT_001",
+        "PWR_TVS_001",
+        "PWR_FUSE_001"
+      ],
+      "expected_issue": {
+        "rule_id": "PWR_INPUT_001",
+        "severity": "Major",
+        "domain": "Power",
+        "summary": "A reversed-polarity or 12 V adapter that fits the same jack destroys the board, and a short downstream can burn traces.",
+        "recommended_actions": [
+          "Add reverse-polarity protection (P-MOSFET or Schottky), an overvoltage-protection switch, a TVS at the jack, and a fuse or PTC sized for the traces and wiring."
+        ]
+      }
+    },
+    {
+      "id": "EX_EMC_006",
+      "title": "USB and sensor-cable connectors on opposite board edges",
+      "description": "A product places its USB connector on the left edge and a sensor cable connector on the right edge, with a buck converter and MCU clock between them. It fails radiated emissions at the clock harmonics.",
+      "triggered_rules": [
+        "EMC_CONN_001"
+      ],
+      "expected_issue": {
+        "rule_id": "EMC_CONN_001",
+        "severity": "Major",
+        "domain": "EMC",
+        "summary": "Ground voltage differences across the board drive the two cables as a dipole antenna, radiating the noise of the circuits between them.",
+        "recommended_actions": [
+          "Move both connectors to one edge, or keep the noisy circuits out from between them and add ground/shield bonding and filtering at each connector."
+        ]
+      }
     }
   ]
 }

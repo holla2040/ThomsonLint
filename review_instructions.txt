@@ -4760,11 +4760,13 @@ before beginning the review.
         "Verify electrical isolation and safety spacing (creepage/clearance) for the product's voltage class and standard.",
         "Use pre-certified modules where possible, and confirm the host PCB layout and enclosure satisfy the module's conditions of use so its certification still applies.",
         "Budget for certification testing including at least one retest, and consider a pre-compliance scan before the formal test.",
-        "Document the certification plan and target standards as part of the design record."
+        "Document the certification plan and target standards as part of the design record.",
+        "For connected products, check market cybersecurity rules: universal default passwords are banned in the UK (since April 2024) and California (since 2020), and the EU's wireless cybersecurity requirements (effective August 2025) fail a shared default password. Ship a unique per-unit password or force one to be set at first power-up."
       ],
       "kb_references": [
         "Appendix M.4: Certification",
-        "Appendix A: High-Speed Signal Integrity"
+        "Appendix A: High-Speed Signal Integrity",
+        "Appendix P.4: Hardware Design Rules to Never Break"
       ]
     },
     {
@@ -4995,12 +4997,16 @@ before beginning the review.
       "recommended_actions": [
         "Before release, check every trace against the plane(s) beneath it on every layer and reroute anything that crosses a gap.",
         "If a crossing is unavoidable, place a stitching capacitor across the gap next to the crossing, or route the signal over a continuous plane on another layer.",
-        "Keep fast signals (clocks, USB, Ethernet, memory buses) over unbroken ground for their entire length."
+        "Keep fast signals (clocks, USB, Ethernet, memory buses) over unbroken ground for their entire length.",
+        "View the ground layer alone and look for gaps: slots from traces, cutouts around mounting holes, and rows of via clearance holes that merge into a wall (EMC_PLANE_002).",
+        "Where a fast signal changes layers onto a different reference plane, place a ground via next to the signal via so the return current can follow.",
+        "On two-layer boards every bottom-layer trace slots the ground plane and the plane is far from the signals (1.6 mm); unless nearly all routing stays on top, recommend four layers with a dedicated ground plane (HS_STACK_002)."
       ],
       "kb_references": [
         "Appendix P.1: PCB Layout Rules to Never Break",
         "Appendix P.3: Checks Before Ordering a PCB",
-        "Section 4.1.4 EMC / ESD"
+        "Section 4.1.4 EMC / ESD",
+        "Appendix P.4: Hardware Design Rules to Never Break"
       ]
     },
     {
@@ -5259,6 +5265,260 @@ before beginning the review.
       "kb_references": [
         "Appendix P.3: Checks Before Ordering a PCB",
         "Appendix G: Design for Manufacturing (DFM)"
+      ]
+    },
+    {
+      "id": "PWR_MAINS_001",
+      "name": "Mains-powered products should use a certified external adapter or pre-certified AC-DC module",
+      "domain": [
+        "Power",
+        "Production"
+      ],
+      "description": "A discrete AC-to-DC supply designed onto the product board makes the whole product subject to mains safety standards (UL / IEC 62368-1): primary-to-secondary creepage and clearance, insulation, and behaviour under fault conditions all become the product's burden, and safety certification for a wall-powered product typically costs $10,000 or more and months of schedule. A certified external wall adapter moves that burden off the product (the adapter must also meet the energy-efficiency regulations of each target market). If the supply must be internal, a pre-certified AC-DC module is the next best choice, but the board's mains wiring, spacing, and enclosure still need a safety review.",
+      "applies_to": [
+        "Power Input",
+        "AC-DC Converter",
+        "Mains Interface",
+        "Transformer"
+      ],
+      "conditions": {
+        "mains_input_on_board": true,
+        "discrete_ac_dc_converter": true
+      },
+      "default_severity": "Major",
+      "failure_modes": [
+        "safety_certification_failure",
+        "electric_shock_hazard",
+        "fire_hazard",
+        "creepage_clearance_violation",
+        "schedule_slip_of_months"
+      ],
+      "recommended_actions": [
+        "Prefer a certified external wall adapter feeding a low-voltage DC input; confirm it carries the safety and efficiency markings for every target market.",
+        "If the supply must be internal, use a pre-certified AC-DC module instead of a discrete offline converter.",
+        "With any mains voltage on the board, verify primary-to-secondary creepage and clearance for the working voltage and insulation class (add PCB slots where needed), an input fuse, and that the enclosure prevents access to mains.",
+        "Budget safety certification before committing to an internal supply (PROD_CERT_001)."
+      ],
+      "kb_references": [
+        "Appendix P.4: Hardware Design Rules to Never Break",
+        "Appendix M.4: Certification"
+      ]
+    },
+    {
+      "id": "PWR_BATT_001",
+      "name": "Lithium cells must be charged by a dedicated charger IC with temperature sensing and cell protection",
+      "domain": [
+        "Power",
+        "Component"
+      ],
+      "description": "Li-ion and Li-polymer cells need constant-current then constant-voltage charging to the cell's termination voltage (usually 4.2 V) until the current tapers. Overcharge causes swelling, overheating, or fire; over-discharge permanently damages the cell; charging below freezing permanently damages it. A resistor, diode, or firmware-switched transistor is not a charger. The charger must sense cell temperature through a thermistor and stop outside the allowed window, and the cell needs a protection circuit against overcharge, over-discharge, and short circuit (built into most pre-certified packs, otherwise added on the board).",
+      "applies_to": [
+        "Battery",
+        "Charger IC",
+        "Li-ion",
+        "Li-Po",
+        "Power Input"
+      ],
+      "conditions": {
+        "lithium_cell_charged_on_board": true,
+        "dedicated_cc_cv_charger_ic_missing": true,
+        "or_charger_thermistor_input_unused_or_defeated": true,
+        "or_cell_protection_circuit_missing": true
+      },
+      "default_severity": "Critical",
+      "failure_modes": [
+        "cell_overcharge_fire",
+        "cell_swelling_or_venting",
+        "cold_charging_cell_damage",
+        "over_discharge_capacity_loss",
+        "short_circuit_thermal_runaway"
+      ],
+      "recommended_actions": [
+        "Charge through a dedicated Li-ion CC/CV charger IC whose termination voltage matches the cell datasheet.",
+        "Connect the charger's thermistor (TS/NTC) input to a thermistor on the cell; flag a TS pin tied to a fixed resistor, which defeats temperature protection. Verify charging stops below freezing and above the cell's maximum charge temperature.",
+        "Confirm the cell or pack has protection against overcharge, over-discharge, and short circuit; with a bare cell, add a protection IC and its FETs.",
+        "Set charge current within the cell's rated charge rate and check the charger's dissipation (linear chargers)."
+      ],
+      "kb_references": [
+        "Appendix P.4: Hardware Design Rules to Never Break"
+      ]
+    },
+    {
+      "id": "PWR_INPUT_001",
+      "name": "External power inputs need reverse-polarity, overvoltage, transient, and overcurrent protection",
+      "domain": [
+        "Power",
+        "EMC"
+      ],
+      "description": "Customers plug in the wrong adapter (a 12 V adapter can share a barrel plug with a 5 V one), insert batteries backwards, and connect cables with power on. Every external power input should survive reverse polarity, a plausible wrong-voltage adapter, transients, and a downstream short. AERO_RPP_001 covers aircraft DC buses; this is the general case.",
+      "applies_to": [
+        "Power Input",
+        "Connector",
+        "Barrel Jack",
+        "Battery"
+      ],
+      "conditions": {
+        "external_power_input": true,
+        "reverse_polarity_protection_missing": true,
+        "or_overvoltage_protection_missing": true,
+        "or_overcurrent_protection_missing": true
+      },
+      "default_severity": "Major",
+      "failure_modes": [
+        "reverse_polarity_destruction",
+        "wrong_adapter_overvoltage_damage",
+        "trace_or_connector_burnout_on_short",
+        "fire_hazard"
+      ],
+      "recommended_actions": [
+        "Reverse polarity: a series Schottky diode (costs a few tenths of a volt), or a P-channel MOSFET wired for reverse protection (almost no drop) or an ideal-diode controller.",
+        "Wrong voltage: an overvoltage-protection chip that disconnects the input, or downstream parts rated for the highest adapter that fits the connector.",
+        "Transients: a TVS at the connector (PWR_TVS_001).",
+        "Shorts: a fuse or PTC sized to protect the traces, connector, and wiring (PWR_FUSE_001), so a short leaves a dead product rather than a melted one."
+      ],
+      "kb_references": [
+        "Appendix P.4: Hardware Design Rules to Never Break",
+        "Appendix H: Schematic Review Checks"
+      ]
+    },
+    {
+      "id": "COMP_CAP_007",
+      "name": "Ceramic capacitance must be checked at DC bias against regulator minimums",
+      "domain": [
+        "Component",
+        "Power"
+      ],
+      "description": "X5R and X7R ceramic capacitors lose capacitance under DC bias; small packages with low voltage ratings are worst. A 10 uF, 6.3 V part can drop to about 3 uF at 5 V. The temperature code and voltage rating do not show this. Regulators specify a minimum output capacitance for stability: below it an LDO can oscillate and a switcher's ripple rises sharply. COMP_CAP_001 covers Y5V; this rule covers X5R/X7R regulator input and output capacitors.",
+      "applies_to": [
+        "Capacitor",
+        "LDO",
+        "Buck Converter",
+        "Boost Converter"
+      ],
+      "conditions": {
+        "class2_ceramic": true,
+        "regulator_stability_or_ripple_dependent": true,
+        "effective_capacitance_at_bias_not_verified": true
+      },
+      "default_severity": "Major",
+      "failure_modes": [
+        "ldo_oscillation",
+        "excess_output_ripple",
+        "poor_load_transient_response",
+        "control_loop_instability"
+      ],
+      "recommended_actions": [
+        "Look up the part's DC bias curve from its manufacturer (e.g. Murata, TDK) at the actual operating voltage, and compare the effective capacitance with the regulator's minimum.",
+        "If short, use a larger package, a different part, or a second capacitor; judge by the DC bias curve, not the voltage rating.",
+        "Record the effective capacitance at bias in the review evidence, not just the nominal value."
+      ],
+      "kb_references": [
+        "Appendix P.4: Hardware Design Rules to Never Break",
+        "Appendix I.1: Capacitor Selection"
+      ]
+    },
+    {
+      "id": "PWR_IQ_001",
+      "name": "Battery products must budget always-on quiescent current",
+      "domain": [
+        "Power",
+        "Component"
+      ],
+      "description": "In a battery product that sleeps most of the time, always-on drains often dominate battery life: regulator quiescent current, battery-sense voltage dividers, LEDs left on, and pull-ups held active. An AMS1117 draws about 5 mA quiescent, which drains a 1,000 mAh battery in about 8 days with everything else off; low-power regulators draw under 1 uA. Real boards can also have drains the schematic and simulation don't show, so measured sleep current is the arbiter.",
+      "applies_to": [
+        "Voltage Regulator",
+        "LDO",
+        "Battery",
+        "Voltage Divider",
+        "LED"
+      ],
+      "conditions": {
+        "battery_powered": true,
+        "always_on_drain_not_budgeted": true
+      },
+      "default_severity": "Major",
+      "failure_modes": [
+        "short_battery_life",
+        "battery_drained_in_storage",
+        "over_discharge_damage"
+      ],
+      "recommended_actions": [
+        "Sum every always-on path in sleep: regulator quiescent current, divider current (V / R_total), LEDs, active pull-ups, and peripheral standby currents; compare with the battery-life target.",
+        "Use low-quiescent-current regulators on always-on rails; avoid AMS1117/78xx-class parts there (COMP_REG_001).",
+        "Use high-value battery-sense dividers, or switch them with a FET enabled only during measurement.",
+        "Measure sleep current on the prototype with a meter that reads microamps; don't trust the schematic."
+      ],
+      "kb_references": [
+        "Appendix P.4: Hardware Design Rules to Never Break"
+      ]
+    },
+    {
+      "id": "COMP_RF_001",
+      "name": "First-product wireless designs should use a pre-certified module, not a bare RF chip",
+      "domain": [
+        "Component",
+        "EMC",
+        "Production"
+      ],
+      "description": "A bare wireless chip (e.g. an ESP32 chip rather than a module) is cheaper per unit, but the design must add the crystal, flash, and antenna circuit, and the product then needs full intentional-radiator testing (FCC and equivalents), often over $10,000. A failed RF layout means a board respin and retesting. Break-even is roughly test cost divided by per-unit saving: $10,000 against $1 per board is about 10,000 units. Size constraints can often be met with smaller modules (e.g. Espressif MINI modules).",
+      "applies_to": [
+        "Wireless",
+        "RF",
+        "MCU",
+        "Antenna"
+      ],
+      "conditions": {
+        "bare_rf_ic_on_board": true,
+        "first_product_or_low_volume": true
+      },
+      "default_severity": "Minor",
+      "failure_modes": [
+        "full_radio_certification_required",
+        "rf_layout_respin",
+        "schedule_slip",
+        "cost_saving_not_recovered_at_volume"
+      ],
+      "recommended_actions": [
+        "For a first or low-volume product, use a pre-certified module and follow its conditions of use (EMC_ANT_001, PROD_CERT_001).",
+        "If a bare chip is chosen, document the volume break-even, copy the vendor's reference RF layout exactly, and budget radio certification plus a possible respin.",
+        "If size drives the choice, check smaller module variants before going chip-down."
+      ],
+      "kb_references": [
+        "Appendix P.4: Hardware Design Rules to Never Break",
+        "Appendix M.4: Certification"
+      ]
+    },
+    {
+      "id": "EMC_CONN_001",
+      "name": "Cable connectors should be grouped on one board edge",
+      "domain": [
+        "EMC",
+        "Mechanical"
+      ],
+      "description": "Even a solid ground plane has resistance and inductance, so noise currents create small ground voltage differences across the board. Cables attached at opposite edges are driven by that difference like the arms of a rabbit-ear antenna, and a few millivolts can push a product over radiated-emissions limits. Grouping cable connectors on one edge keeps their cables at nearly the same ground voltage. Connector locations are usually locked during enclosure design.",
+      "applies_to": [
+        "Connector",
+        "Cable",
+        "PCB Layout",
+        "Enclosure"
+      ],
+      "conditions": {
+        "cable_connectors_on_opposite_edges": true,
+        "or_noise_source_between_cable_connectors": true
+      },
+      "default_severity": "Major",
+      "failure_modes": [
+        "common_mode_cable_radiation",
+        "failed_radiated_emissions",
+        "cable_coupled_susceptibility"
+      ],
+      "recommended_actions": [
+        "Group cable connectors on one edge of the board; settle their locations during enclosure design.",
+        "Keep noisy circuits (switching regulators, clocks) out of the region between connectors.",
+        "If connectors must be on opposite edges, give each a low-impedance ground or shield connection at its entry point and add filtering on the cable lines (EMC_ESD_002)."
+      ],
+      "kb_references": [
+        "Appendix P.4: Hardware Design Rules to Never Break"
       ]
     }
   ]
@@ -5897,6 +6157,96 @@ before beginning the review.
         "summary": "3.3 V is below the 5 V input's 3.5 V VIH (marginal high on some units), and the module's 5 V TX back-feeds the MCU's 3.3 V rail through the input protection diode.",
         "recommended_actions": [
           "Use a level translator, or a divider on the 5 V-to-3.3 V line and a MOSFET with pull-up on the 3.3 V-to-5 V line."
+        ]
+      }
+    },
+    {
+      "id": "EX_PWR_008",
+      "title": "Li-ion charger with its thermistor input tied to a fixed resistor",
+      "description": "A single-cell Li-ion product uses a linear charger IC, but the TS pin is tied to a fixed 10k resistor to ground instead of a thermistor on the cell. The bare cell has no protection IC.",
+      "triggered_rules": [
+        "PWR_BATT_001"
+      ],
+      "expected_issue": {
+        "rule_id": "PWR_BATT_001",
+        "severity": "Critical",
+        "domain": "Power",
+        "summary": "The fixed resistor makes the charger see a constant room temperature, so it will charge below freezing and when the cell is hot; with no protection circuit, nothing stops over-discharge or a short.",
+        "recommended_actions": [
+          "Connect TS to an NTC thermistor in contact with the cell and verify the charge-temperature window.",
+          "Use a protected pack, or add a protection IC and FETs to the bare cell."
+        ]
+      }
+    },
+    {
+      "id": "EX_COMP_004",
+      "title": "LDO output capacitor below minimum at DC bias",
+      "description": "A 5 V LDO output uses a single 10 uF, 6.3 V, 0603 X5R capacitor. The LDO datasheet requires at least 4.7 uF effective output capacitance for stability.",
+      "triggered_rules": [
+        "COMP_CAP_007"
+      ],
+      "expected_issue": {
+        "rule_id": "COMP_CAP_007",
+        "severity": "Major",
+        "domain": "Component",
+        "summary": "At 5 V bias the part delivers roughly 3 uF, below the regulator's 4.7 uF minimum, so the LDO may oscillate.",
+        "recommended_actions": [
+          "Check the manufacturer's DC bias curve at 5 V and choose a larger package or higher-voltage part, or add a second capacitor, so effective capacitance meets the minimum."
+        ]
+      }
+    },
+    {
+      "id": "EX_PWR_009",
+      "title": "AMS1117 on the always-on rail of a sleeping battery product",
+      "description": "A battery sensor that sleeps most of the time powers its MCU from an AMS1117 on a 1,000 mAh cell, with a 100k/100k battery-sense divider permanently connected.",
+      "triggered_rules": [
+        "PWR_IQ_001",
+        "COMP_REG_001"
+      ],
+      "expected_issue": {
+        "rule_id": "PWR_IQ_001",
+        "severity": "Major",
+        "domain": "Power",
+        "summary": "The AMS1117's ~5 mA quiescent current alone drains the battery in about 8 days regardless of how well the MCU sleeps; the divider adds a constant ~20 uA.",
+        "recommended_actions": [
+          "Replace the AMS1117 with a regulator drawing about 1 uA quiescent.",
+          "Switch the divider with a FET or raise its value, then measure sleep current on the prototype."
+        ]
+      }
+    },
+    {
+      "id": "EX_PWR_010",
+      "title": "Unprotected 5 V barrel-jack input",
+      "description": "A 5 V product takes power from a standard barrel jack straight into its 3.3 V regulator and USB-powered peripherals, with no diode, MOSFET, TVS, or fuse.",
+      "triggered_rules": [
+        "PWR_INPUT_001",
+        "PWR_TVS_001",
+        "PWR_FUSE_001"
+      ],
+      "expected_issue": {
+        "rule_id": "PWR_INPUT_001",
+        "severity": "Major",
+        "domain": "Power",
+        "summary": "A reversed-polarity or 12 V adapter that fits the same jack destroys the board, and a short downstream can burn traces.",
+        "recommended_actions": [
+          "Add reverse-polarity protection (P-MOSFET or Schottky), an overvoltage-protection switch, a TVS at the jack, and a fuse or PTC sized for the traces and wiring."
+        ]
+      }
+    },
+    {
+      "id": "EX_EMC_006",
+      "title": "USB and sensor-cable connectors on opposite board edges",
+      "description": "A product places its USB connector on the left edge and a sensor cable connector on the right edge, with a buck converter and MCU clock between them. It fails radiated emissions at the clock harmonics.",
+      "triggered_rules": [
+        "EMC_CONN_001"
+      ],
+      "expected_issue": {
+        "rule_id": "EMC_CONN_001",
+        "severity": "Major",
+        "domain": "EMC",
+        "summary": "Ground voltage differences across the board drive the two cables as a dipole antenna, radiating the noise of the circuits between them.",
+        "recommended_actions": [
+          "Move both connectors to one edge, or keep the noisy circuits out from between them and add ground/shield bonding and filtering at each connector."
         ]
       }
     }
@@ -7414,7 +7764,7 @@ The governing number: **every millimeter of trace adds roughly 1 nH of parasitic
 
 ## Appendix P: Predictable Designs Rules and Pre-Order Checks
 
-This appendix distills three Predictable Designs pieces: 11 PCB layout rules, 9 schematic rules, and 9 checks to run before ordering a PCB. Most items reinforce rules that already exist and are cross-referenced rather than duplicated. Thirteen new ontology rules cover the gaps: `DFM_VIP_001`, `EMC_ANT_001`, `EMC_PLANE_003`, `PWR_TVS_001`, `SCH_DRIVE_001`, `SCH_STRAP_001`, `SCH_I2C_003`, `SCH_GPIO_001`, `SCH_LVL_001`, `SCH_XTAL_001`, `DFM_FAB_001`, `DFT_PWR_ISO_001`, `DFM_GERBER_001`. Where an item adds a nuance to an existing rule, that rule's recommended actions were extended (`DFT_TP_001`, `SCH_FET_001`, `DFM_LIB_002`, `HS_DIFF_005`, `PWR_DECPL_003`, `MS_I2C_001`).
+This appendix distills four Predictable Designs pieces: 11 PCB layout rules, 9 schematic rules, 9 checks to run before ordering a PCB, and 21 product-level hardware design rules (P.4). Most items reinforce rules that already exist and are cross-referenced rather than duplicated. Thirteen new ontology rules cover the gaps in P.1–P.3: `DFM_VIP_001`, `EMC_ANT_001`, `EMC_PLANE_003`, `PWR_TVS_001`, `SCH_DRIVE_001`, `SCH_STRAP_001`, `SCH_I2C_003`, `SCH_GPIO_001`, `SCH_LVL_001`, `SCH_XTAL_001`, `DFM_FAB_001`, `DFT_PWR_ISO_001`, `DFM_GERBER_001`. Where an item adds a nuance to an existing rule, that rule's recommended actions were extended (`DFT_TP_001`, `SCH_FET_001`, `DFM_LIB_002`, `HS_DIFF_005`, `PWR_DECPL_003`, `MS_I2C_001`).
 
 ### P.1 PCB Layout Rules to Never Break
 
@@ -7465,6 +7815,36 @@ This appendix distills three Predictable Designs pieces: 11 PCB layout rules, 9 
 | 3 | Re-sync, refill pours, rerun DRC, then inspect the exported Gerber/drill/placement files in an independent viewer; check part rotations for assembly. | `DFM_GERBER_001` (new) |
 | 2 | Compare every footprint to the datasheet land pattern and pin numbering: three-pin parts vary by manufacturer, diode A/K vs pad 1/2, connector and BGA/QFN view direction. | `DFM_LIB_002` (extended), `DFM_LIB_003`, `SCH_SYMBOL_001` |
 | 1 | Print the layout at 1:1, confirm the scale with a ruler, and set the real parts on it. | `DFM_LIB_001` |
+
+### P.4 Hardware Design Rules to Never Break
+
+**Source:** John Teel, Predictable Designs, https://www.youtube.com/@PredictableDesigns — video "21 Hardware Design Rules You Should NEVER Break" (youtu.be/l4fhJMqJv_I), its article (https://predictabledesigns.com/hardware-design-rules-never-break/), and the companion "Hardware Design Rules Checklist" (doc HDR-21 Rev A, https://predictabledesigns.com/21-design-rules-never-break-checklist/).
+
+This piece spans the whole product, not just the board. Items that schematic and layout review can check map to ontology rules; seven new rules fill the gaps (`PWR_MAINS_001`, `PWR_BATT_001`, `PWR_INPUT_001`, `COMP_CAP_007`, `PWR_IQ_001`, `COMP_RF_001`, `EMC_CONN_001`), and `EMC_PLANE_003` and `PROD_CERT_001` gain recommended actions. Enclosure-tooling and firmware items are recorded for completeness but have no rule, because a schematic and layout review cannot verify them. The author singles out #1–#3 (mains supply, lithium charging, floating MOSFET gates) as the rules whose violation can injure someone, not just break the product.
+
+| # | Rule | Ontology |
+|---|---|---|
+| 21 | Group cable connectors on one board edge. Ground voltage differences of a few millivolts across even a solid plane drive cables on opposite edges like rabbit-ear antennas. Keep regulators and clocks out from between connectors; if they must be on opposite edges, bond ground/shield at each and filter. | `EMC_CONN_001` (new), `EMC_ESD_002` |
+| 20 | Ship with the watchdog enabled, and pet it from the main loop only after confirming every critical task still runs, not from a timer interrupt (which keeps firing when the main loop hangs). | Firmware; no rule |
+| 19 | Test points on every power rail, communication bus, and programming/debug signal; factory fixtures need dedicated pads, and adding them later costs a board revision. | `DFT_TP_001`, `DFT_TP_003` |
+| 18 | Budget quiescent current in battery products: an AMS1117's ~5 mA drains 1,000 mAh in about 8 days; low-power regulators draw under 1 µA. Battery-sense dividers and LEDs drain continuously too. Measure sleep current on the prototype with a µA meter. | `PWR_IQ_001` (new), `COMP_REG_001` |
+| 17 | Stitch ground planes generously: along edges, around high-speed routing, and around RF circuits and antenna feeds. | `EMC_STITCH_001`, `EMC_STITCH_002` |
+| 16 | Lock the debug port before shipping (STM32 readout protection, Nordic access-port protection, ESP32 eFuse plus flash encryption) as the last production-programming step; choose a level that still allows a full erase for warranty repair, since some levels are permanent. | Firmware/production; no rule (debug access: `DFT_SWD_001`) |
+| 15 | Snap fits tuned on a 3D printer don't transfer to molded ABS or polycarbonate; test critical snaps in production plastic, or use screws. | Enclosure; no rule |
+| 14 | Don't star-ground a mixed-signal board: high-frequency return current follows the path under its signal, so star branches force long, radiating detours. Use one solid plane; local star connections still help around a switching regulator. | `EMC_GND_001`, `AN_ADC_005` |
+| 13 | ESD diodes where every external signal or touchable metal enters the board (low-capacitance on fast lines such as USB); a TVS on power inputs that stays off at normal input but clamps below the regulator's maximum (hot-plug can overshoot to nearly 2× nominal). | `EMC_ESD_001`, `EMC_ESD_006`, `PWR_TVS_001` |
+| 12 | Avoid undercuts in molded parts; redesign the feature, or put a hole in the wall below it so no side action is needed. | Enclosure; no rule |
+| 11 | Don't trust a ceramic capacitor's printed value: a 10 µF, 6.3 V X5R/X7R part can drop to about 3 µF at 5 V. Check the DC bias curve against the regulator's minimum output capacitance. | `COMP_CAP_007` (new), `COMP_CAP_001` |
+| 10 | Ship a secure, recoverable firmware update path: signed images verified before running, and two image slots so a failed update can't brick the unit. Hardware hook: size flash for two images when selecting the MCU. | Firmware; no rule |
+| 9 | Protect every external power input: reverse polarity (Schottky, or P-MOSFET for near-zero drop), wrong voltage (overvoltage-protection chip), spikes (TVS), shorts (fuse or PTC sized for traces and wiring). | `PWR_INPUT_001` (new), `PWR_TVS_001`, `PWR_FUSE_001`, `AERO_RPP_001` |
+| 8 | No copper, traces, components, or metal hardware in the antenna keepout on any layer; violations can void the module's certification. | `EMC_ANT_001` |
+| 7 | Never break the ground plane under a signal: trace slots, mounting-hole cutouts, merged via clearance holes, analog/digital splits, and layer changes without a nearby ground via all force return-current detours. Two-layer boards make this hard; four layers usually win. View the ground layer alone to check. | `EMC_PLANE_003` (extended), `EMC_PLANE_002`, `HS_STACK_002` |
+| 6 | Use a pre-certified wireless module in a first product: a bare chip needs full radio certification (often over $10,000) and risks an RF respin; saving $1 per board takes about 10,000 units to break even. | `COMP_RF_001` (new), `PROD_CERT_001` |
+| 5 | No universal default password: banned in the UK (April 2024) and California (2020), and the EU wireless cybersecurity requirements (August 2025) block CE self-certification. Use a unique per-unit password or force one at first power-up. | `PROD_CERT_001` (extended) |
+| 4 | Minimize separate plastic pieces: each needs its own mold. Use stock parts, or a family mold for similar-sized parts. | Enclosure cost; no rule (`PROD_COST_001`) |
+| 3 | Never leave a MOSFET gate or driver input floating during reset: ~10k pull-down for a low-side N-channel, pull-up to source for a high-side P-channel; check the driving pin's boot behaviour. | `SCH_FET_001`, `MS_RST_001` |
+| 2 | Charge lithium cells only with a dedicated CC/CV charger IC using a thermistor on the cell (no charging below freezing), plus overcharge, over-discharge, and short-circuit protection on the cell. Never a resistor, diode, or firmware-switched transistor. | `PWR_BATT_001` (new) |
+| 1 | Don't design your own AC-to-DC supply: use a certified external adapter, or a pre-certified AC-DC module if it must be internal (wiring, spacing, and enclosure still need safety review). Certification of a wall-powered product can cost $10,000+ and months. | `PWR_MAINS_001` (new), `PROD_CERT_001` |
 
 --- END OF KNOWLEDGE BASE DOCUMENT ---
 
