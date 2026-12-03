@@ -17,6 +17,8 @@ import os
 import sys
 from pathlib import Path
 
+import run_history
+
 HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -151,6 +153,9 @@ const VERIFIED = FINDINGS_DATA.verified_checks || [];
 const CROSS = FINDINGS_DATA.cross_checks || [];
 const SOURCES = FINDINGS_DATA.source_documents || [];
 const DESIGN_INFO = {{DESIGN_INFO}};
+// The report's own folder as findings paths spell it ("exports/<design>" or
+// "exports/<design>/history/<stamp>"), or null outside exports/.
+const REPORT_DIR = {{REPORT_DIR}};
 
 const SEVERITY_ORDER = ["Critical", "Major", "Minor", "Advisory", "Informational"];
 const storageKey = "thomsonlint-review-" + FINDINGS_DATA.project_name;
@@ -165,7 +170,7 @@ function findingKey(issue, idx) { return (issue.rule_id || "_") + ":" + idx; }
 
 function init() {
   document.getElementById("projectName").textContent = FINDINGS_DATA.project_name;
-  document.getElementById("reviewDate").textContent = FINDINGS_DATA.review_date || "N/A";
+  document.getElementById("reviewDate").textContent = FINDINGS_DATA.export_date || FINDINGS_DATA.review_date || "N/A";
   renderDesignVersion();
 
   // Source documents block
@@ -367,6 +372,9 @@ function imageHrefFromSource(s) {
   const m = String(s).match(/(\S+\.(?:png|jpe?g|svg))/i);
   if (!m) return null;
   let href = m[1];
+  // A path into the report's own folder resolves relative to the report —
+  // also for a copy under history/<stamp>/, whose findings point at the copy.
+  if (REPORT_DIR && href.indexOf(REPORT_DIR + "/") === 0) return href.substring(REPORT_DIR.length + 1);
   // The HTML report is generated alongside the PNGs in exports/, so paths
   // written as "exports/foo.png" (per the schema's repo-root convention)
   // need their leading "exports/" segment stripped to resolve correctly
@@ -468,7 +476,7 @@ function buildStaticCard(item, kind) {
 function esc(s) { if (s === undefined || s === null) return ""; const d = document.createElement("div"); d.textContent = String(s); return d.innerHTML; }
 
 function exportSummary() {
-  let lines = [`ThomsonLint Review Summary — ${FINDINGS_DATA.project_name}`, `Date: ${FINDINGS_DATA.review_date || "N/A"}`, ""];
+  let lines = [`ThomsonLint Review Summary — ${FINDINGS_DATA.project_name}`, `Date: ${FINDINGS_DATA.export_date || FINDINGS_DATA.review_date || "N/A"}`, ""];
   SEVERITY_ORDER.forEach(sev => {
     const items = ISSUES.map((issue, idx) => ({issue, key: findingKey(issue, idx)})).filter(x => x.issue.severity === sev);
     if (!items.length) return;
@@ -550,6 +558,82 @@ def collect_design_info(findings_path: str, project_name: str) -> dict:
     }
 
 
+class ReportError(Exception):
+    pass
+
+
+def load_findings(findings_path: str) -> dict:
+    try:
+        with open(findings_path, encoding="utf-8") as f:
+            findings = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError) as e:
+        raise ReportError(f"Error reading {findings_path}: {e}") from e
+    if "project_name" not in findings:
+        raise ReportError("Error: findings JSON must contain 'project_name'.")
+    if "issues" not in findings or not isinstance(findings["issues"], list):
+        raise ReportError("Error: findings JSON must contain an 'issues' array.")
+    try:
+        import jsonschema
+    except ImportError:
+        return findings
+    schema_path = os.path.join(os.path.dirname(__file__), "..", "tests", "findings_schema.json")
+    if os.path.exists(schema_path):
+        with open(schema_path, encoding="utf-8") as f:
+            schema = json.load(f)
+        try:
+            jsonschema.validate(instance=findings, schema=schema)
+        except jsonschema.exceptions.ValidationError as e:
+            raise ReportError(f"Schema validation error: {e.message}") from e
+        print("Findings JSON validated against schema.")
+    return findings
+
+
+def safe_project_name(project_name: str) -> str:
+    safe = project_name.replace(" ", "_")
+    for ch in r'/\:*?"<>|':
+        safe = safe.replace(ch, "_")
+    return safe
+
+
+def render_report(findings_path: str, output_dir: str | None = None) -> str:
+    """Write ``<project>-review.html`` for a findings file; return its path.
+
+    Default output: the findings file's folder. Raises ReportError.
+    """
+    findings = load_findings(findings_path)
+    if output_dir is None:
+        output_dir = os.path.dirname(os.path.abspath(findings_path))
+    findings_json_str = json.dumps(findings, ensure_ascii=False)
+    html = HTML_TEMPLATE.replace("{{PROJECT_NAME}}", findings["project_name"])
+    html = html.replace("{{FINDINGS_JSON}}", findings_json_str)
+    design_info = collect_design_info(findings_path, findings["project_name"])
+    html = html.replace("{{DESIGN_INFO}}", json.dumps(design_info, ensure_ascii=False))
+    html = html.replace("{{REPORT_DIR}}", json.dumps(run_history._repo_rel(Path(output_dir))))
+    os.makedirs(output_dir, exist_ok=True)
+    out_path = os.path.join(output_dir, safe_project_name(findings["project_name"]) + "-review.html")
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    return out_path
+
+
+def stamp_export_date(findings_path: str) -> None:
+    """Give the findings file an ``export_date`` like every export has (#25),
+    unless it already has one. ``review_date`` stays for older readers."""
+    with open(findings_path, encoding="utf-8") as f:
+        findings = json.load(f)
+    if not isinstance(findings, dict) or findings.get("export_date"):
+        return
+    out = {}
+    for k, v in findings.items():          # keep it beside review_date
+        out[k] = v
+        if k == "review_date":
+            out["export_date"] = run_history.now_export_date()
+    out.setdefault("export_date", run_history.now_export_date())
+    with open(findings_path, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate an HTML review report from ThomsonLint findings JSON.")
     parser.add_argument("findings_json", help="Path to the findings JSON file.")
@@ -562,51 +646,24 @@ def main():
             stream.reconfigure(errors="backslashreplace")
 
     try:
-        with open(args.findings_json, encoding="utf-8") as f:
-            findings = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        print(f"Error reading {args.findings_json}: {e}", file=sys.stderr)
+        load_findings(args.findings_json)       # check before touching the file
+        stamp_export_date(args.findings_json)
+        out_path = render_report(args.findings_json, args.output)
+    except ReportError as e:
+        print(e, file=sys.stderr)
         sys.exit(1)
-
-    if "project_name" not in findings:
-        print("Error: findings JSON must contain 'project_name'.", file=sys.stderr)
-        sys.exit(1)
-    if "issues" not in findings or not isinstance(findings["issues"], list):
-        print("Error: findings JSON must contain an 'issues' array.", file=sys.stderr)
-        sys.exit(1)
-
-    try:
-        import jsonschema
-        schema_path = os.path.join(os.path.dirname(__file__), "..", "tests", "findings_schema.json")
-        if os.path.exists(schema_path):
-            with open(schema_path, encoding="utf-8") as f:
-                schema = json.load(f)
-            jsonschema.validate(instance=findings, schema=schema)
-            print("Findings JSON validated against schema.")
-    except ImportError:
-        pass
-    except jsonschema.exceptions.ValidationError as e:
-        print(f"Schema validation error: {e.message}", file=sys.stderr)
-        sys.exit(1)
-
-    findings_json_str = json.dumps(findings, ensure_ascii=False)
-    html = HTML_TEMPLATE.replace("{{PROJECT_NAME}}", findings["project_name"])
-    html = html.replace("{{FINDINGS_JSON}}", findings_json_str)
-    design_info = collect_design_info(args.findings_json, findings["project_name"])
-    html = html.replace("{{DESIGN_INFO}}", json.dumps(design_info, ensure_ascii=False))
-    if args.output is None:
-        args.output = os.path.dirname(os.path.abspath(args.findings_json))
-
-    os.makedirs(args.output, exist_ok=True)
-    safe_name = findings["project_name"].replace(" ", "_")
-    for ch in r'/\:*?"<>|':
-        safe_name = safe_name.replace(ch, "_")
-    out_name = safe_name + "-review.html"
-    out_path = os.path.join(args.output, out_name)
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(html)
-
     print(f"Report generated: {out_path}")
+
+    # The run is complete: copy it, findings and report included, to the
+    # design folder's history/<stamp>/ (issue #24). Not for a report written
+    # elsewhere (--output) or one regenerated inside history/.
+    folder = Path(args.findings_json).resolve().parent
+    if Path(out_path).resolve().parent == folder and folder.parent.name != "history":
+        with open(args.findings_json, encoding="utf-8") as f:
+            key = safe_project_name(json.load(f)["project_name"])
+        kept = run_history.snapshot_run(folder, key)
+        if kept:
+            print(f"Run copied to: {kept}")
 
 
 if __name__ == "__main__":

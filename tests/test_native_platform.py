@@ -195,7 +195,8 @@ def _copy_repo_subset(dst: Path) -> None:
     for rel in ("validate_json.py", "ontology/ontology.json", "examples/examples.json",
                 "tests/ontology_schema.json", "tests/examples_schema.json",
                 "tests/findings_schema.json", "tests/sample_findings.json",
-                "tools/gen_report.py", "tools/gen_context.py", "tools/run_review.py",
+                "tools/gen_report.py", "tools/run_history.py", "tools/gen_context.py",
+                "tools/run_review.py",
                 "docs/REVIEWER_INSTRUCTIONS.md",
                 "docs/AI_Hardware_Design_Review_KnowledgeBase.md"):
         (dst / rel).parent.mkdir(parents=True, exist_ok=True)

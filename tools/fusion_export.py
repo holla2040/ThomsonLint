@@ -49,6 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fusion_bridge import DEFAULT_SHARE, BridgeError, FusionBridge, to_fusion_path
+from run_history import clear_generated, now_export_date, snapshot_run
 
 VERSION = "1.0"
 
@@ -290,81 +291,10 @@ def design_key(name: str) -> str:
     return base or "design"
 
 
-# Files a capture or review generates. At the start of a run the previous
-# run's copies move to <design folder>/history/<timestamp>/ so nothing stale
-# is read or cited; user-supplied datasheets (PDFs) never move. The timestamp
-# names the archived run (its capture time), not the moment it was moved.
-ARCHIVE_PATTERNS = {
-    "sch": ("*-thomson-export-sch.json",),
-    "brd": ("*-thomson-export-brd.json", "*-thomson-export-stack.json",
-            "*-thomson-export-drc.json"),
-    "images": ("*-img-*.png",),
-    "review": ("*-findings.json", "*-review.html"),
-}
-
-
-EXPORT_DATE_FMT = "%m/%d/%Y %I:%M %p"   # Exporter._now(), local time
-
-
-def run_stamp(files: list[Path]) -> str:
-    """History folder name for an earlier run: when that run was captured.
-
-    Uses the earliest ``export_date`` in the run's export JSONs (minute
-    resolution, local time). Without a readable one (only findings/report or
-    images left), falls back to the earliest file modification time.
-    """
-    dates = []
-    for f in files:
-        if not f.name.endswith(".json") or "-thomson-export-" not in f.name:
-            continue
-        try:
-            # ULP exports are Latin-1; export_date is ASCII either way.
-            doc = json.loads(f.read_bytes().decode("latin-1"))
-            dates.append(time.strptime(doc["export_date"], EXPORT_DATE_FMT))
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-    if dates:
-        return time.strftime("%Y%m%d-%H%M00", min(dates, key=time.mktime))
-    return time.strftime("%Y%m%d-%H%M%S",
-                         time.localtime(min(f.stat().st_mtime for f in files)))
-
-
-def archive_previous(out: Path, key: str, kinds: tuple[str, ...],
-                     stamp: str | None = None) -> list[Path]:
-    """Move this design's earlier generated files into ``out/history/<stamp>/``.
-
-    Only files whose names start with ``key`` followed by ``-`` or ``_`` are
-    touched, so a shared (legacy flat) folder never loses another design's
-    files. ``preview/`` moves with the images. ``stamp`` defaults to the
-    archived run's capture time (``run_stamp``); an existing folder of that
-    name gets a ``-2``, ``-3``... sibling instead of being merged into.
-    Returns the moved paths.
-    """
-    if not out.is_dir():
-        return []
-    prefix_ok = lambda n: n.startswith(key + "-") or n.startswith(key + "_")  # noqa: E731
-    victims: list[Path] = []
-    for kind in kinds:
-        for pat in ARCHIVE_PATTERNS[kind]:
-            victims += [p for p in out.glob(pat) if p.is_file() and prefix_ok(p.name)]
-    if "images" in kinds and (out / "preview").is_dir():
-        victims += [p for p in (out / "preview").iterdir()
-                    if p.is_file() and prefix_ok(p.name)]
-    if not victims:
-        return []
-    victims = sorted(set(victims))
-    base = stamp or run_stamp(victims)
-    dest, n = out / "history" / base, 2
-    while dest.exists():
-        dest, n = out / "history" / f"{base}-{n}", n + 1
-    moved = []
-    for src in victims:
-        rel = src.relative_to(out)
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        src.replace(target)
-        moved.append(target)
-    return moved
+# Run history (issue #24): exports/<design>/ holds the latest run and
+# history/<stamp>/ a complete copy of every run — see tools/run_history.py.
+# A capture copies the previous run there before replacing its files, and
+# copies itself there when done; gen_report.py adds the findings and report.
 
 
 PREVIEW_MAX_PX = 2000
@@ -650,7 +580,7 @@ class Exporter:
 
     @staticmethod
     def _now() -> str:
-        return time.strftime("%m/%d/%Y %I:%M %p").lstrip("0").replace("/0", "/")
+        return now_export_date()
 
     # -- schematic ---------------------------------------------------------
 
@@ -1106,7 +1036,8 @@ class Exporter:
         } for r in rows]
         return {
             "version": VERSION,
-            "generated": self._now(),
+            "export_date": self._now(),
+            "generated": self._now(),   # pre-#25 name of export_date; kept for old readers
             "source": "fusion electronics.Error (last DRC run in Fusion)",
             "error_count": len(errors),
             "active_count": sum(e["state"] == "active" for e in errors),
@@ -1243,12 +1174,13 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
         key = args.design or design_key(_design_name(exp, board_side))
         out = Path(args.out) if args.out else Path(args.exports_root) / key
         out.mkdir(parents=True, exist_ok=True)
-        moved = archive_previous(out, key, args.archive_kinds)
-        if moved:
-            hist = out / "history"
-            dest = hist / moved[0].relative_to(hist).parts[0]
-            print(f"moved {len(moved)} file(s) from the previous run to {dest}")
+        kept = snapshot_run(out, key, require_exports=False)
+        cleared = clear_generated(out, key, args.archive_kinds)
+        if kept and cleared:
+            print(f"previous run kept in {kept}; cleared {len(cleared)} of its "
+                  "file(s) from the design folder")
         args._resolved_out = out
+        args._key = key
         args._written = []
     return args._resolved_out
 
@@ -1388,6 +1320,11 @@ def main(argv: list[str] | None = None) -> int:
         {"sch": cmd_sch, "brd": cmd_brd, "images": cmd_images,
          "all": cmd_all}[args.verb](exp, args)
         finalize_documents(exp, args)
+        out = getattr(args, "_resolved_out", None)
+        if out is not None:
+            kept = snapshot_run(out, args._key)
+            if kept:
+                print(f"copied this run to {kept}")
     except (BridgeError, CaptureError) as exc:
         print(exc, file=sys.stderr)
         return 2

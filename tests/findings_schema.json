@@ -14,6 +14,11 @@
       "description": "Date the review was performed (YYYY-MM-DD).",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
     },
+    "export_date": {
+      "type": "string",
+      "description": "When the findings were written, in the same key and format as every capture export (local time, e.g. '11/30/2026 9:47 PM'). tools/gen_report.py fills it in if it is missing.",
+      "pattern": "^\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2} (AM|PM)$"
+    },
     "source_documents": {
       "type": "array",
       "description": "Every input the reviewer consumed: PDFs, schematic/board/stackup JSON exports, and per-layer / silkscreen / schematic-sheet image PNGs. Each entry must be cited in at least one finding's evidence[].source so coverage can be verified mechanically.",

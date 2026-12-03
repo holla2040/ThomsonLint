@@ -1,4 +1,4 @@
-"""Per-design folders, run history, previews, document version info and the
+"""Per-design folders, run history (#24), date keys (#25), previews, document version info and the
 multi-sheet latch fix (PR #16 / issues #17-#20 feedback).
 
 Nothing here talks to Fusion: the bridge is faked.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 
 import fusion_export as fx  # noqa: E402
+import run_history as rh  # noqa: E402
 import gen_report  # noqa: E402
 import run_review  # noqa: E402
 
@@ -43,7 +45,8 @@ def test_design_key(name, key):
 
 
 # ---------------------------------------------------------------------------
-# History: the previous run moves aside, datasheets stay
+# History (#24): the folder is the latest run; history/<stamp>/ a complete,
+# self-contained copy of every run
 # ---------------------------------------------------------------------------
 
 def _touch(p: Path, text="x"):
@@ -52,85 +55,171 @@ def _touch(p: Path, text="x"):
     return p
 
 
-def test_archive_moves_previous_run_and_keeps_datasheets(tmp_path):
+def _export(date="11/30/2026 9:47 PM"):
+    return json.dumps({"export_date": date})
+
+
+RUN_FILES = ["comet_sch-thomson-export-sch.json", "comet_brd-thomson-export-brd.json",
+             "comet_brd-thomson-export-stack.json", "comet_brd-thomson-export-drc.json",
+             "comet_sch-img-sch-p1.png", "comet_brd-img-silk-top.png"]
+PDF = "Boost - MT3608 - SOT23-6 - C84817.pdf"
+
+
+def _run(out: Path, date="11/30/2026 9:47 PM"):
+    for n in RUN_FILES:
+        _touch(out / n, _export(date) if n.endswith(".json") else "png")
+    _touch(out / "preview" / "comet_sch-img-sch-p1.png", "small")
+    _touch(out / PDF, "pdf")
+
+
+def test_snapshot_copies_the_whole_run_and_leaves_the_folder_as_is(tmp_path):
     out = tmp_path / "exports" / "comet"
-    for n in ["comet_sch-thomson-export-sch.json", "comet_brd-thomson-export-brd.json",
-              "comet_brd-thomson-export-stack.json", "comet_brd-thomson-export-drc.json",
-              "comet_sch-img-sch-p3.png", "comet_brd-img-silk-top.png",
-              "comet-findings.json", "comet-review.html"]:
-        _touch(out / n)
-    _touch(out / "preview" / "comet_sch-img-sch-p3.png")
-    pdf = _touch(out / "Boost - MT3608 - SOT23-6 - C84817.pdf")
+    _run(out)
+    _touch(out / "comet-review.html", "<html>")   # a report without findings
+    before = sorted(p.relative_to(out) for p in out.rglob("*"))
 
-    moved = fx.archive_previous(out, "comet", fx.ARCHIVE_KINDS["all"], "20261130-120000")
+    dest = rh.snapshot_run(out, "comet")
 
-    hist = out / "history" / "20261130-120000"
-    assert len(moved) == 9
-    assert (hist / "comet_sch-img-sch-p3.png").is_file()          # stale sheet 3
-    assert (hist / "comet_brd-thomson-export-drc.json").is_file()  # stale DRC
-    assert (hist / "preview" / "comet_sch-img-sch-p3.png").is_file()
-    assert (hist / "comet-findings.json").is_file()
-    assert pdf.is_file()                                           # datasheet stays
-    assert sorted(p.name for p in out.iterdir()) == sorted([pdf.name, "history", "preview"])
+    assert dest == out / "history" / "20261130-214700"
+    for n in RUN_FILES + [PDF, "comet-review.html"]:
+        assert (dest / n).is_file(), n
+    assert (dest / "preview" / "comet_sch-img-sch-p1.png").is_file()
+    after = sorted(p.relative_to(out) for p in out.rglob("*") if "history" not in p.parts)
+    assert after == before                          # copied, not moved
 
 
-def test_archive_never_touches_other_designs_in_a_flat_folder(tmp_path):
-    flat = tmp_path / "exports"
-    mine = _touch(flat / "temp_sch-thomson-export-sch.json")
-    other = _touch(flat / "temperature-thomson-export-sch.json")
-    other2 = _touch(flat / "comet_sch-thomson-export-sch.json")
-    moved = fx.archive_previous(flat, "temp", ("sch",), "s")
-    assert moved == [flat / "history" / "s" / mine.name]
-    assert other.is_file() and other2.is_file()
+def test_snapshot_needs_an_export_unless_the_capture_asks(tmp_path):
+    out = tmp_path / "d"
+    _touch(out / "d-findings.json", "{}")
+    assert rh.snapshot_run(out, "d") is None
+    assert rh.snapshot_run(tmp_path / "missing", "d") is None
+    f = out / "d-findings.json"
+    t = 1764567000
+    os.utime(f, (t, t))
+    import time as _t
+    dest = rh.snapshot_run(out, "d", require_exports=False)
+    assert dest.name == _t.strftime("%Y%m%d-%H%M%S", _t.localtime(t))
 
 
-def test_archive_only_the_kinds_this_verb_rewrites(tmp_path):
+def test_stamp_is_the_runs_latest_export_date(tmp_path):
+    out = tmp_path / "d"
+    _touch(out / "d-thomson-export-brd.json", _export("11/30/2026 9:47 PM"))
+    _touch(out / "d-thomson-export-sch.json", _export("11/30/2026 9:48 PM"))
+    assert rh.snapshot_run(out, "d").name == "20261130-214800"
+
+
+def test_same_run_refreshes_its_folder_and_a_new_run_gets_its_own(tmp_path):
+    out = tmp_path / "d"
+    _touch(out / "d-thomson-export-brd.json", _export())
+    first = rh.snapshot_run(out, "d")
+    _touch(out / "d-findings.json", "{}")
+    _touch(out / "d-review.html")
+    assert rh.snapshot_run(out, "d") == first      # no -2 suffix
+    assert (first / "d-review.html").is_file()
+    _touch(out / "d-thomson-export-brd.json", _export("12/1/2026 7:14 PM"))
+    second = rh.snapshot_run(out, "d")
+    assert second.name == "20261201-191400"
+    assert json.loads((first / "d-thomson-export-brd.json").read_text())[
+        "export_date"] == "11/30/2026 9:47 PM"   # the earlier copy is untouched
+
+
+def test_clear_only_the_kinds_this_verb_rewrites(tmp_path):
     out = tmp_path / "d"
     sch = _touch(out / "d_sch-thomson-export-sch.json")
     brd = _touch(out / "d_brd-thomson-export-brd.json")
-    fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["brd"], "s")
-    assert sch.is_file() and not brd.exists()
+    rep = _touch(out / "d-review.html")
+    pdf = _touch(out / PDF)
+    rh.clear_generated(out, "d", fx.ARCHIVE_KINDS["brd"])
+    assert sch.is_file() and pdf.is_file() and not brd.exists() and not rep.exists()
 
 
-def test_history_folder_is_named_after_the_archived_run(tmp_path):
-    # Issue #24: the folder used to carry the time of the move, so the
-    # previous run looked like today's.
-    out = tmp_path / "d"
-    _touch(out / "d-thomson-export-brd.json",
-           json.dumps({"export_date": "11/30/2026 9:47 PM"}))
-    _touch(out / "d-thomson-export-sch.json",
-           json.dumps({"export_date": "11/30/2026 9:48 PM"}))
-    _touch(out / "d-findings.json")
-    moved = fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["all"])
-    assert {p.parent.name for p in moved} == {"20261130-214700"}
+def test_flat_folder_never_touches_other_designs(tmp_path):
+    flat = tmp_path / "exports"
+    mine = _touch(flat / "temp_sch-thomson-export-sch.json", _export())
+    other = _touch(flat / "temperature-thomson-export-sch.json", _export())
+    other2 = _touch(flat / "comet_sch-thomson-export-sch.json", _export())
+    dest = rh.snapshot_run(flat, "temp")
+    assert sorted(p.name for p in dest.iterdir()) == [mine.name]
+    assert rh.clear_generated(flat, "temp", ("sch",)) == [mine]
+    assert other.is_file() and other2.is_file()
 
 
-def test_history_folder_falls_back_to_file_time(tmp_path):
-    out = tmp_path / "d"
-    f = _touch(out / "d-findings.json")
-    t = 1764567000  # fixed mtime
-    os.utime(f, (t, t))
-    moved = fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["all"])
-    import time as _t
-    assert moved[0].parent.name == _t.strftime("%Y%m%d-%H%M%S", _t.localtime(t))
+def test_history_report_points_at_its_own_run(tmp_path):
+    out = tmp_path / "exports" / "comet"
+    _run(out)
+    doc = _sample("comet")
+    doc["source_documents"] = [
+        {"path": "exports/comet/comet_sch-img-sch-p1.png", "kind": "image"},
+        {"path": f"exports/comet/{PDF}", "kind": "datasheet"},
+        {"path": "exports/comet/history/20200101-000000/old.png", "kind": "image"},
+    ]
+    findings = out / "comet-findings.json"
+    findings.write_text(json.dumps(doc), encoding="utf-8")
+    gen_report.render_report(str(findings))
+
+    dest = rh.snapshot_run(out, "comet")
+
+    paths = [s["path"] for s in json.loads(
+        (dest / "comet-findings.json").read_text(encoding="utf-8"))["source_documents"]]
+    assert paths == ["exports/comet/history/20261130-214700/comet_sch-img-sch-p1.png",
+                     f"exports/comet/history/20261130-214700/{PDF}",
+                     "exports/comet/history/20200101-000000/old.png"]
+    html = (dest / "comet-review.html").read_text(encoding="utf-8")
+    assert 'const REPORT_DIR = "exports/comet/history/20261130-214700";' in html
+    assert "history/20261130-214700/comet_sch-img-sch-p1.png" in html
+    top = (out / "comet-review.html").read_text(encoding="utf-8")
+    assert 'const REPORT_DIR = "exports/comet";' in top
+    # the original findings are unchanged
+    assert json.loads(findings.read_text(encoding="utf-8"))["source_documents"][0][
+        "path"] == "exports/comet/comet_sch-img-sch-p1.png"
 
 
-def test_history_folder_never_merges_into_an_existing_one(tmp_path):
-    out = tmp_path / "d"
-    doc = json.dumps({"export_date": "11/30/2026 9:47 PM"})
-    _touch(out / "d-thomson-export-brd.json", doc)
-    fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["brd"])
-    _touch(out / "d-thomson-export-brd.json", doc)
-    moved = fx.archive_previous(out, "d", fx.ARCHIVE_KINDS["brd"])
-    assert moved[0].parent.name == "20261130-214700-2"
-    assert (out / "history" / "20261130-214700" / "d-thomson-export-brd.json").is_file()
+def test_report_href_resolves_inside_the_reports_folder(tmp_path):
+    node = __import__("shutil").which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = gen_report.HTML_TEMPLATE
+    fn = src[src.index("function imageHrefFromSource"):src.index("function renderImageThumb")]
+    script = ("const REPORT_DIR = %s;\n" + fn + "\nconsole.log(JSON.stringify(%s.map(imageHrefFromSource)));")
+    cases = ["exports/comet/history/20261130-214700/comet-img-sch-p1.png",
+             "exports/comet/history/20261130-214700/preview/comet-img-sch-p1.png",
+             "exports/comet/comet-img-sch-p1.png"]
+    js = tmp_path / "t.js"
+    js.write_text(script % (json.dumps("exports/comet/history/20261130-214700"),
+                            json.dumps(cases)), encoding="utf-8")
+    got = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True,
+                                    check=True).stdout)
+    assert got[:2] == ["comet-img-sch-p1.png", "preview/comet-img-sch-p1.png"]
 
 
-def test_archive_on_empty_or_missing_folder(tmp_path):
-    assert fx.archive_previous(tmp_path / "nope", "d", ("sch",), "s") == []
-    (tmp_path / "e").mkdir()
-    assert fx.archive_previous(tmp_path / "e", "d", ("sch",), "s") == []
-    assert not (tmp_path / "e" / "history").exists()
+def test_gen_report_stamps_export_date_and_copies_the_run(tmp_path):
+    out = tmp_path / "exports" / "comet"
+    _run(out)
+    doc = _sample("comet")
+    doc["review_date"] = "2026-11-30"
+    findings = out / "comet-findings.json"
+    findings.write_text(json.dumps(doc), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "gen_report.py"), str(findings)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    written = json.loads(findings.read_text(encoding="utf-8"))
+    assert re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2} (AM|PM)", written["export_date"])
+    keys = list(written)
+    assert keys[keys.index("review_date") + 1] == "export_date"
+    dest = out / "history" / "20261130-214700"
+    assert (dest / "comet-review.html").is_file() and (dest / "comet-findings.json").is_file()
+    assert "Run copied to" in r.stdout
+
+
+def test_drc_export_uses_export_date():
+    class B:
+        def read(self, entity, obj=None):
+            return {"coordinate_unit": "mm", "items": []}
+    exp = fx.Exporter(B())
+    exp.ensure_board = lambda: None
+    exp._read = lambda *a, **k: []
+    doc = exp.gather_drc()
+    assert doc["export_date"] == doc["generated"]
 
 
 # ---------------------------------------------------------------------------

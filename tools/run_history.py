@@ -1,0 +1,187 @@
+"""Run history for a design folder (issue #24).
+
+``exports/<design>/`` always holds the latest run. ``history/<stamp>/`` holds a
+complete copy of every run: exports, images, previews, the datasheets it
+cited, the findings file and the HTML report, usable on its own without
+touching any other run's files. The capture (``fusion_export.py``) takes the
+copy at its start (to keep the previous run) and its end; ``gen_report.py``
+takes it again once the report is written, so the run's copy is complete.
+
+``<stamp>`` is the run's capture time: the latest ``export_date`` in its
+export JSONs (minute resolution, local time), or the newest file time when
+no export JSON can be read.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import time
+from pathlib import Path
+
+# Files a capture or review generates, by the capture verb that rewrites them.
+GENERATED_PATTERNS = {
+    "sch": ("*-thomson-export-sch.json",),
+    "brd": ("*-thomson-export-brd.json", "*-thomson-export-stack.json",
+            "*-thomson-export-drc.json"),
+    "images": ("*-img-*.png",),
+    "review": ("*-findings.json", "*-review.html"),
+}
+ALL_KINDS = tuple(GENERATED_PATTERNS)
+
+# Format of every export's ``export_date`` (fusion_export's Exporter._now()).
+EXPORT_DATE_FMT = "%m/%d/%Y %I:%M %p"
+
+
+def now_export_date() -> str:
+    """Current local time as ``export_date``, e.g. ``11/30/2026 9:47 PM``."""
+    return time.strftime(EXPORT_DATE_FMT).lstrip("0").replace("/0", "/")
+
+
+def _owned(name: str, key: str) -> bool:
+    return name.startswith(key + "-") or name.startswith(key + "_")
+
+
+def generated_files(out: Path, key: str, kinds=ALL_KINDS) -> list[Path]:
+    """This design's generated files directly in ``out`` (plus ``preview/``).
+
+    Only names starting with ``key`` followed by ``-`` or ``_`` count, so a
+    shared (legacy flat) folder never touches another design's files.
+    """
+    if not out.is_dir():
+        return []
+    found: list[Path] = []
+    for kind in kinds:
+        for pat in GENERATED_PATTERNS[kind]:
+            found += [p for p in out.glob(pat) if p.is_file() and _owned(p.name, key)]
+    if "images" in kinds and (out / "preview").is_dir():
+        found += [p for p in (out / "preview").iterdir()
+                  if p.is_file() and _owned(p.name, key)]
+    return sorted(set(found))
+
+
+def run_stamp(files: list[Path]) -> str:
+    """History folder name for a run: when it was captured (see module doc)."""
+    dates = []
+    for f in files:
+        if not f.name.endswith(".json") or "-thomson-export-" not in f.name:
+            continue
+        try:
+            # ULP exports are Latin-1; export_date is ASCII either way.
+            doc = json.loads(f.read_bytes().decode("latin-1"))
+            dates.append(time.strptime(doc["export_date"], EXPORT_DATE_FMT))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if dates:
+        return time.strftime("%Y%m%d-%H%M00", max(dates, key=time.mktime))
+    return time.strftime("%Y%m%d-%H%M%S",
+                         time.localtime(max(f.stat().st_mtime for f in files)))
+
+
+def _repo_rel(folder: Path) -> str | None:
+    """``folder`` as the repo-root-relative path findings use
+    (``exports/<design>``), or None when it is not under an ``exports/``."""
+    folder = folder.resolve()
+    for anc in (folder, *folder.parents):
+        if anc.name == "exports":
+            return folder.relative_to(anc.parent).as_posix()
+    return None
+
+
+def rewrite_paths(doc, mapping: dict[str, str]):
+    """Return ``doc`` with every occurrence of a ``mapping`` key replaced in
+    its strings (longest key first, each spot replaced once)."""
+    if not mapping:
+        return doc
+    pat = re.compile("|".join(re.escape(k) for k in sorted(mapping, key=len, reverse=True)))
+
+    def walk(v):
+        if isinstance(v, str):
+            return pat.sub(lambda m: mapping[m.group(0)], v)
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        return v
+    return walk(doc)
+
+
+def _copy(src: Path, dst: Path) -> bool:
+    """Copy unless ``dst`` already is this file (same size and mtime)."""
+    if dst.is_file():
+        s, d = src.stat(), dst.stat()
+        if s.st_size == d.st_size and int(s.st_mtime) == int(d.st_mtime):
+            return False
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    return True
+
+
+def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | None:
+    """Copy the run in ``out`` to ``out/history/<stamp>/`` and return that folder.
+
+    With ``require_exports`` it needs at least one export JSON (a findings
+    file alone, e.g. a sample, is not a run); a capture passes False so
+    nothing it is about to replace goes unkept. Files
+    already copied are skipped; a later call for the same run (same stamp)
+    adds what is new, e.g. the findings and report. In the copy, findings
+    paths that point at ``out`` are pointed at the copy and the HTML report
+    is regenerated from them, so its links, images and header all describe
+    that run.
+    """
+    files = generated_files(out, key)
+    if not files or (require_exports
+                     and not any("-thomson-export-" in f.name for f in files)):
+        return None
+    files += sorted(p for p in out.glob("*.pdf") if p.is_file())   # datasheets
+    stamp = run_stamp(files)
+    dest = out / "history" / stamp
+    findings, reports = [], []
+    for src in files:
+        rel = src.relative_to(out)
+        if src.name.endswith("-findings.json"):
+            findings.append(src)
+        elif src.name.endswith("-review.html"):
+            reports.append(src)
+        else:
+            _copy(src, dest / rel)
+
+    base = _repo_rel(out)
+    mapping = {}
+    if base is not None:
+        for src in files:
+            rel = src.relative_to(out).as_posix()
+            mapping[f"{base}/{rel}"] = f"{base}/history/{stamp}/{rel}"
+    for src in findings:
+        target = dest / src.name
+        try:
+            doc = json.loads(src.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            _copy(src, target)                   # not JSON: keep it as it is
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(rewrite_paths(doc, mapping), indent=2,
+                                     ensure_ascii=False) + "\n", encoding="utf-8")
+    rendered = set()
+    if findings:
+        import gen_report   # late: gen_report imports this module
+        for f in findings:
+            try:
+                rendered.add(Path(gen_report.render_report(str(dest / f.name),
+                                                           str(dest))).name)
+            except gen_report.ReportError as exc:   # keep the run's own report
+                print(f"note: history report not regenerated: {exc}")
+    for src in reports:   # a report without findings: keep it as it is
+        if src.name not in rendered:
+            _copy(src, dest / src.name)
+    return dest
+
+
+def clear_generated(out: Path, key: str, kinds) -> list[Path]:
+    """Delete this design's generated files of ``kinds`` from ``out`` (call
+    ``snapshot_run`` first so the run they belong to is kept)."""
+    gone = generated_files(out, key, kinds)
+    for p in gone:
+        p.unlink()
+    return gone
