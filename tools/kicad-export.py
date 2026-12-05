@@ -830,8 +830,14 @@ def _extract_footprints(sexpr, name_to_id=None, copper=None):
             # wildcards such as '*.Cu' of a THT pad expanded to the stack.
             layers_node = find_one(pad_node, 'layers')
             pad_layers = _expand_layers(layers_node[1:] if layers_node else [], copper)
-            if pad_type == 'np_thru_hole' and max(pad_w, pad_h) <= drill:
-                pad_layers = [l for l in pad_layers if not l.endswith('.Cu')]  # bare hole
+            # Bare NPTH hole: the pad is no larger than the drill in either
+            # axis (a slot is (drill oval <x> <y>)), so it has no copper.
+            drill_y = drill
+            if (drill_node and len(drill_node) > 3 and drill_node[1] == 'oval'
+                    and not isinstance(drill_node[3], list)):
+                drill_y = _to_float(drill_node[3])
+            if pad_type == 'np_thru_hole' and pad_w <= drill and pad_h <= drill_y:
+                pad_layers = [l for l in pad_layers if not l.endswith('.Cu')]
             rratio = _get_scalar(pad_node, 'roundrect_rratio')
 
             pads.append({
@@ -1016,6 +1022,7 @@ def _extract_segments(sexpr, name_to_id=None):
 
 def _extract_vias(sexpr, name_to_id=None):
     """Extract vias."""
+    id_to_name = {i: n for n, i in (name_to_id or {}).items()}
     vias = []
     for node in sexpr:
         if not isinstance(node, list) or not node or node[0] != 'via':
@@ -1027,6 +1034,8 @@ def _extract_vias(sexpr, name_to_id=None):
         drill = _to_float(drill_node[1]) if drill_node and len(drill_node) > 1 else 0.25
         net_node = find_one(node, 'net')
         net_id, net_name = _resolve_net(net_node, name_to_id or {})
+        # KiCad 9 vias carry the ordinal alone, (net N): look the name up.
+        net_name = net_name or id_to_name.get(net_id, '')
         layers_node = find_one(node, 'layers')
         layers = [layers_node[i] for i in range(1, len(layers_node))] if layers_node else []
 
@@ -1281,7 +1290,8 @@ def compute_edge_distances(footprints, outline):
 def _hole_in_pad(pad, x, y, r):
     """True if a hole of radius r at (x, y) cuts into the pad's copper.
     Rectangle, rounded rectangle, circle and oval are exact; trapezoid and
-    custom pads count as their size rectangle."""
+    custom pads count as their size rectangle (for a custom pad that is the
+    anchor only, so a hole in its drawn copper outside the anchor is missed)."""
     w, h = pad['size_mm']
     ox, oy = x - pad['x_mm'], y - pad['y_mm']
     if math.hypot(ox, oy) >= math.hypot(w, h) / 2 + r:

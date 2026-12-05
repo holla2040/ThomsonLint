@@ -116,6 +116,8 @@ def test_kicad9():
 
     via_ids = [v["net_id"] for v in bd["vias"]]
     check(via_ids == [2], f"via ordinal resolves to [2], got {via_ids}")
+    via_names = [v["net_name"] for v in bd["vias"]]
+    check(via_names == ["VCC"], f"via ordinal resolves to its net name, got {via_names}")
 
     # The regression guard: per-net trace stats must be non-zero for VCC.
     sig = {s["name"]: s for s in kx.compute_signal_stats(
@@ -262,6 +264,8 @@ def test_geometry():
 # Arcs, pad layers and vias in pads on a 4-layer board.  CLK_OUT runs 2 mm
 # straight, then a half circle of radius 2 (start 2,0 - mid 4,2 - end 6,0):
 # 2 + 2*pi mm.  U1.1 is a 1x1 mm round-rect pad (corner radius 0.25) at 10,10.
+# U2 is rotated 30 degrees: its 4 x 0.4 mm pad points up and to the right
+# (counter-clockwise on screen, Y down), so its right end is at 41.73,9.0.
 ARC_PCB = """\
 (kicad_pcb
   (version 20260206) (generator "pcbnew") (generator_version "10.0")
@@ -280,11 +284,19 @@ ARC_PCB = """\
   (footprint "R_0603" (layer "B.Cu") (at 30 10 0)
     (property "Reference" "R2")
     (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu" "B.Paste" "B.Mask") (net "GND")))
+  (footprint "Slot" (layer "F.Cu") (at 20 20 0)
+    (property "Reference" "H1")
+    (pad "" np_thru_hole oval (at 0 0) (size 1 3) (drill oval 1 3) (layers "*.Cu" "*.Mask")))
+  (footprint "Shunt" (layer "F.Cu") (at 40 10 30)
+    (property "Reference" "U2")
+    (pad "1" smd rect (at 0 0 30) (size 4 0.4) (layers "F.Cu" "F.Paste" "F.Mask") (net "GND")))
   (via (at 10 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))
   (via (at 10.55 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))
   (via (at 10.75 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))
   (via (at 10.48 10.48) (size 0.2) (drill 0.1) (layers "F.Cu" "B.Cu") (net "GND"))
   (via blind (at 30 10) (size 0.4) (drill 0.2) (layers "F.Cu" "In1.Cu") (net "GND"))
+  (via (at 41.56 9.1) (size 0.3) (drill 0.1) (layers "F.Cu" "B.Cu") (net "GND"))
+  (via (at 41.56 10.9) (size 0.3) (drill 0.1) (layers "F.Cu" "B.Cu") (net "GND"))
 )
 """
 
@@ -310,6 +322,8 @@ def test_arcs_pad_layers_vias_in_pads():
           f"THT pad on every copper layer top to bottom, got {pads[('J1', '1')]['layers']}")
     check(pads[("J1", "")]["layers"] == ["F.Mask", "B.Mask"],
           f"bare NPTH hole has no copper, got {pads[('J1', '')]['layers']}")
+    check(pads[("H1", "")]["layers"] == ["F.Mask", "B.Mask"],
+          f"bare NPTH slot has no copper, got {pads[('H1', '')]['layers']}")
     check(pads[("R2", "1")]["layers"] == ["B.Cu", "B.Paste", "B.Mask"],
           f"back-side SMD pad layers, got {pads[('R2', '1')]['layers']}")
 
@@ -320,8 +334,14 @@ def test_arcs_pad_layers_vias_in_pads():
     check([(v["x_mm"], v["y_mm"]) for v in in_pad] == [(10.0, 10.0), (10.55, 10.0)],
           f"U1.1 has the centre and the overlapping via, got {in_pad}")
     check("vias_in_pad" not in pads[("R2", "1")], "blind via on other layers is not in R2.1")
+    # Rotated pad: the via near its raised right end is in the pad, the one
+    # mirrored below the footprint origin is not.
+    in_pad = pads[("U2", "1")].get("vias_in_pad", [])
+    check([(v["x_mm"], v["y_mm"]) for v in in_pad] == [(41.56, 9.1)],
+          f"U2.1 (rotated 30 degrees) has only the via at its right end, got {in_pad}")
     holes = [h for h in brd["board"]["holes"] if h["kind"] == "via"]
-    check([h.get("in_pad") for h in holes] == [[{"ref": "U1", "pad": "1"}]] * 2 + [None] * 3,
+    want = [[{"ref": "U1", "pad": "1"}]] * 2 + [None] * 3 + [[{"ref": "U2", "pad": "1"}], None]
+    check([h.get("in_pad") for h in holes] == want,
           f"via holes name their pad, got {[h.get('in_pad') for h in holes]}")
 
 
