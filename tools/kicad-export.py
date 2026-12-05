@@ -627,10 +627,11 @@ def parse_board(pcb_path):
         return None
 
     nets, name_to_id = _extract_nets(sexpr)
+    layers = _extract_layers(sexpr)
     result = {
-        'layers': _extract_layers(sexpr),
+        'layers': layers,
         'nets': nets,
-        'footprints': _extract_footprints(sexpr, name_to_id),
+        'footprints': _extract_footprints(sexpr, name_to_id, _copper_stack(layers)),
         'segments': _extract_segments(sexpr, name_to_id),
         'vias': _extract_vias(sexpr, name_to_id),
         'zones': _extract_zones(sexpr, name_to_id),
@@ -654,6 +655,46 @@ def _extract_layers(sexpr):
             if layer_type in ('signal', 'power', 'mixed'):
                 copper_layers.append({'number': layer_id, 'name': layer_name, 'type': layer_type})
     return copper_layers
+
+
+def _copper_stack(layers):
+    """Copper layer names from top to bottom: F.Cu, In1.Cu ... InN.Cu, B.Cu.
+    (KiCad 9+ numbers B.Cu 2, so the layer number is not the stack order.)"""
+    names = [l['name'] for l in layers or []] or ['F.Cu', 'B.Cu']
+    inner = sorted((n for n in names if re.fullmatch(r'In\d+\.Cu', n)), key=lambda n: int(n[2:-3]))
+    return [n for n in ('F.Cu',) if n in names] + inner + [n for n in ('B.Cu',) if n in names]
+
+
+def _expand_layers(names, copper):
+    """Expand KiCad layer wildcards against the copper stack: '*.Cu' -> every
+    copper layer, '*In.Cu' -> the inner ones, 'F&B.Cu' -> F.Cu and B.Cu,
+    '*.Mask'/'*.Paste' -> front and back.  Copper layers come first, top to
+    bottom, then the technical layers in file order."""
+    cu, other = set(), []
+    for n in names:
+        if n == '*.Cu':
+            cu.update(copper)
+        elif n == '*In.Cu':
+            cu.update(c for c in copper if c not in ('F.Cu', 'B.Cu'))
+        elif n == 'F&B.Cu':
+            cu.update(c for c in ('F.Cu', 'B.Cu') if c in copper)
+        elif n.endswith('.Cu'):
+            cu.add(n)
+        elif n.startswith('*.') or n.startswith('F&B.'):
+            suffix = n.split('.', 1)[1]
+            other += ['F.' + suffix, 'B.' + suffix]
+        else:
+            other.append(n)
+    return [c for c in copper if c in cu] + sorted(cu - set(copper)) + \
+        [o for i, o in enumerate(other) if o not in other[:i]]
+
+
+def _via_copper(via, copper):
+    """Copper layers a via spans: every layer between its two end layers."""
+    ends = [copper.index(l) for l in via['layers'] if l in copper]
+    if not ends:
+        return set(copper) if '*.Cu' in via['layers'] else set()
+    return set(copper[min(ends):max(ends) + 1])
 
 
 def _resolve_net(net_node, name_to_id):
@@ -736,8 +777,10 @@ def _extract_nets(sexpr):
     return nets, name_to_id
 
 
-def _extract_footprints(sexpr, name_to_id=None):
-    """Extract footprint data including pad positions."""
+def _extract_footprints(sexpr, name_to_id=None, copper=None):
+    """Extract footprint data including pad positions and layers.  copper is
+    the board's copper stack (see _copper_stack) used to expand '*.Cu'."""
+    copper = copper or ['F.Cu', 'B.Cu']
     footprints = []
     for node in sexpr:
         if not isinstance(node, list) or not node or node[0] != 'footprint':
@@ -783,6 +826,14 @@ def _extract_footprints(sexpr, name_to_id=None):
             # Compute absolute pad position
             abs_x, abs_y = _pad_absolute_position(x, y, rot, fp_layer, pad_x, pad_y)
 
+            # Layers as stored (a flipped footprint's pads already say B.*);
+            # wildcards such as '*.Cu' of a THT pad expanded to the stack.
+            layers_node = find_one(pad_node, 'layers')
+            pad_layers = _expand_layers(layers_node[1:] if layers_node else [], copper)
+            if pad_type == 'np_thru_hole' and max(pad_w, pad_h) <= drill:
+                pad_layers = [l for l in pad_layers if not l.endswith('.Cu')]  # bare hole
+            rratio = _get_scalar(pad_node, 'roundrect_rratio')
+
             pads.append({
                 'name': pad_name,
                 'type': pad_type,
@@ -794,6 +845,8 @@ def _extract_footprints(sexpr, name_to_id=None):
                 'shape': pad_shape,
                 'size_mm': [round(pad_w, 4), round(pad_h, 4)],
                 'angle': round(pad_rot, 1),
+                'layers': pad_layers,
+                'rratio': _to_float(rratio) if rratio is not None else 0.25,
                 'corners': _pad_corners(abs_x, abs_y, pad_w, pad_h, pad_rot),
             })
 
@@ -879,13 +932,13 @@ def _point_segment_distance(p, a, b):
     return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
 
 
-def _arc_points(start, mid, end, steps=16):
-    """Polyline through a three-point arc (falls back to the 3 points if
-    they are collinear)."""
+def _arc_circle(start, mid, end):
+    """Centre, radius, start angle and signed sweep (radians) of the arc from
+    start through mid to end, or None if the three points are collinear."""
     (x1, y1), (x2, y2), (x3, y3) = start, mid, end
     d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
     if abs(d) < 1e-9:
-        return [start, mid, end]
+        return None
     ux = ((x1 ** 2 + y1 ** 2) * (y2 - y3) + (x2 ** 2 + y2 ** 2) * (y3 - y1) + (x3 ** 2 + y3 ** 2) * (y1 - y2)) / d
     uy = ((x1 ** 2 + y1 ** 2) * (x3 - x2) + (x2 ** 2 + y2 ** 2) * (x1 - x3) + (x3 ** 2 + y3 ** 2) * (x2 - x1)) / d
     r = math.hypot(x1 - ux, y1 - uy)
@@ -894,20 +947,47 @@ def _arc_points(start, mid, end, steps=16):
     sweep = (a3 - a1) % (2 * math.pi)
     if (a2 - a1) % (2 * math.pi) > sweep:
         sweep -= 2 * math.pi
+    return ux, uy, r, a1, sweep
+
+
+def _arc_points(start, mid, end, steps=16):
+    """Polyline through a three-point arc (falls back to the 3 points if
+    they are collinear)."""
+    circle = _arc_circle(start, mid, end)
+    if circle is None:
+        return [start, mid, end]
+    ux, uy, r, a1, sweep = circle
     return [(ux + r * math.cos(a1 + sweep * i / steps), uy + r * math.sin(a1 + sweep * i / steps))
             for i in range(steps + 1)]
 
 
+def _arc_length(start, mid, end):
+    """Length of the three-point arc along the curve (straight path through
+    mid if the points are collinear)."""
+    circle = _arc_circle(start, mid, end)
+    if circle is None:
+        return (math.hypot(mid[0] - start[0], mid[1] - start[1])
+                + math.hypot(end[0] - mid[0], end[1] - mid[1]))
+    return circle[2] * abs(circle[4])
+
+
 def _extract_segments(sexpr, name_to_id=None):
-    """Extract trace segments."""
+    """Extract trace segments: straight (segment ...) and curved (arc ...)
+    tracks.  An arc's length is measured along the curve through its mid
+    point; arcs keep that point as 'mid'."""
     segments = []
     for node in sexpr:
-        if not isinstance(node, list) or not node or node[0] != 'segment':
+        if not isinstance(node, list) or not node or node[0] not in ('segment', 'arc'):
             continue
         start = get_start(node)
         end = get_end(node)
         if not start or not end:
             continue
+        mid = None
+        if node[0] == 'arc':
+            mid_node = find_one(node, 'mid')
+            if mid_node and len(mid_node) >= 3:
+                mid = (_to_float(mid_node[1]), _to_float(mid_node[2]))
         width_node = find_one(node, 'width')
         width = _to_float(width_node[1]) if width_node and len(width_node) > 1 else 0.25
         layer_node = find_one(node, 'layer')
@@ -915,16 +995,22 @@ def _extract_segments(sexpr, name_to_id=None):
         net_node = find_one(node, 'net')
         net_id, _ = _resolve_net(net_node, name_to_id or {})
 
-        length = math.sqrt((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2)
+        if mid:
+            length = _arc_length(start, mid, end)
+        else:
+            length = math.sqrt((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2)
 
-        segments.append({
+        seg = {
             'start': start,
             'end': end,
             'width': width,
             'layer': layer,
             'net_id': net_id,
             'length': length,
-        })
+        }
+        if mid:
+            seg['mid'] = mid
+        segments.append(seg)
     return segments
 
 
@@ -1192,6 +1278,50 @@ def compute_edge_distances(footprints, outline):
     return results
 
 
+def _hole_in_pad(pad, x, y, r):
+    """True if a hole of radius r at (x, y) cuts into the pad's copper.
+    Rectangle, rounded rectangle, circle and oval are exact; trapezoid and
+    custom pads count as their size rectangle."""
+    w, h = pad['size_mm']
+    ox, oy = x - pad['x_mm'], y - pad['y_mm']
+    if math.hypot(ox, oy) >= math.hypot(w, h) / 2 + r:
+        return False
+    rad = math.radians(pad['angle'])
+    c, s = math.cos(rad), math.sin(rad)
+    lx, ly = ox * c - oy * s, ox * s + oy * c   # inverse of _pad_corners
+    if pad['shape'] in ('circle', 'oval'):
+        cr = min(w, h) / 2
+    elif pad['shape'] == 'roundrect':
+        cr = pad.get('rratio', 0.25) * min(w, h)
+    else:
+        cr = 0.0
+    # distance from the hole centre to a rounded rectangle (negative inside)
+    qx, qy = abs(lx) - (w / 2 - cr), abs(ly) - (h / 2 - cr)
+    dist = math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - cr
+    return dist < r - 1e-6
+
+
+def compute_vias_in_pads(footprints, vias, copper):
+    """Via-in-pad: (footprint, pad, via) for every via whose drill hole lies
+    wholly or partly in a pad's copper on a copper layer both share.  Such a
+    hole wicks solder away from the joint unless the via is filled and
+    capped.  Non-plated holes have no copper and are skipped."""
+    via_cu = [(via, _via_copper(via, copper)) for via in vias]
+    found = []
+    for fp in footprints:
+        for pad in fp['pads']:
+            if pad['type'] == 'np_thru_hole':
+                continue
+            pad_cu = set(pad.get('layers', ()))
+            reach = math.hypot(*pad['size_mm']) / 2
+            for via, cu in via_cu:
+                r = via['drill'] / 2
+                if (abs(via['x_mm'] - pad['x_mm']) < reach + r and abs(via['y_mm'] - pad['y_mm']) < reach + r
+                        and cu & pad_cu and _hole_in_pad(pad, via['x_mm'], via['y_mm'], r)):
+                    found.append((fp, pad, via))
+    return found
+
+
 def compute_ground_plane_layers(zones):
     """Identify layers with ground zone fills."""
     layers = []
@@ -1247,6 +1377,9 @@ def compute_signal_stats(segments, vias, nets):
                     'x1_mm': round(s['start'][0], 4), 'y1_mm': round(s['start'][1], 4),
                     'x2_mm': round(s['end'][0], 4), 'y2_mm': round(s['end'][1], 4),
                     'width_mm': round(s['width'], 4),
+                    'length_mm': round(s['length'], 4),
+                    **({'mid_x_mm': round(s['mid'][0], 4), 'mid_y_mm': round(s['mid'][1], 4)}
+                       if 'mid' in s else {}),
                 }
                 for s in segs
             ]
@@ -1390,12 +1523,24 @@ def build_board_json(board_data, ic_refs=None):
     vias = board_data['vias']
     zones = board_data['zones']
 
+    # Vias in pads, looked up from both sides
+    vias_of_pad = defaultdict(list)   # id(pad) -> [via]
+    pads_of_via = defaultdict(list)   # id(via) -> [{'ref', 'pad'}]
+    for fp, pad, via in compute_vias_in_pads(footprints, vias, _copper_stack(layers)):
+        vias_of_pad[id(pad)].append(via)
+        pads_of_via[id(via)].append({'ref': fp['ref'], 'pad': pad['name']})
+
     # Components
     components = []
     for fp in footprints:
         pad_list = [{'name': p['name'], 'x_mm': p['x_mm'], 'y_mm': p['y_mm'], 'type': p['type'],
                      'shape': p['shape'], 'size_mm': p['size_mm'], 'angle': p['angle'],
-                     **({'drill_mm': p['drill']} if p['drill'] else {})} for p in fp['pads']]
+                     'layers': p.get('layers', []),
+                     **({'drill_mm': p['drill']} if p['drill'] else {}),
+                     **({'vias_in_pad': [{'x_mm': v['x_mm'], 'y_mm': v['y_mm'], 'drill_mm': v['drill'],
+                                          'net': v.get('net_name', '')} for v in vias_of_pad[id(p)]]}
+                        if id(p) in vias_of_pad else {})}
+                    for p in fp['pads']]
         components.append({
             'ref': fp['ref'],
             'package': fp['package'],
@@ -1422,7 +1567,8 @@ def build_board_json(board_data, ic_refs=None):
         # Every drilled hole: vias, then plated and non-plated pad holes.
         'holes': (
             [{'kind': 'via', 'x_mm': v['x_mm'], 'y_mm': v['y_mm'], 'drill_mm': v['drill'],
-              'size_mm': v['size'], 'net': v.get('net_name', ''), 'layers': v['layers']} for v in vias]
+              'size_mm': v['size'], 'net': v.get('net_name', ''), 'layers': v['layers'],
+              **({'in_pad': pads_of_via[id(v)]} if id(v) in pads_of_via else {})} for v in vias]
             + [{'kind': 'npth' if p['type'] == 'np_thru_hole' else 'pth', 'ref': fp['ref'], 'pad': p['name'],
                 'x_mm': p['x_mm'], 'y_mm': p['y_mm'], 'drill_mm': p['drill'], 'net': p['net_name']}
                for fp in footprints for p in fp['pads'] if p['drill']]),
@@ -1585,7 +1731,8 @@ def main():
         print(f"  Copper layers: {n_layers}", file=sys.stderr)
         if outline:
             print(f"  Board size: {outline['width_mm']:.1f} x {outline['height_mm']:.1f} mm", file=sys.stderr)
-        print(f"  Segments: {n_segs}, Vias: {n_vias}", file=sys.stderr)
+        n_arcs = sum(1 for s in board_data['segments'] if 'mid' in s)
+        print(f"  Segments: {n_segs} ({n_arcs} arcs), Vias: {n_vias}", file=sys.stderr)
 
     print("\nDone!", file=sys.stderr)
 
