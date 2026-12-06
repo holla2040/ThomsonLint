@@ -23,6 +23,7 @@ statistics collapsed to zero.  These tests fail loudly if that returns.
 """
 
 import importlib.util
+import math
 import os
 import sys
 import tempfile
@@ -97,6 +98,8 @@ def check(cond, msg):
     print(("  PASS: " if cond else "  FAIL: ") + msg)
     if not cond:
         _failures.append(msg)
+        if "pytest" in sys.modules:   # make the failure visible to pytest
+            raise AssertionError(msg)
 
 
 def test_kicad9():
@@ -113,6 +116,8 @@ def test_kicad9():
 
     via_ids = [v["net_id"] for v in bd["vias"]]
     check(via_ids == [2], f"via ordinal resolves to [2], got {via_ids}")
+    via_names = [v["net_name"] for v in bd["vias"]]
+    check(via_names == ["VCC"], f"via ordinal resolves to its net name, got {via_names}")
 
     # The regression guard: per-net trace stats must be non-zero for VCC.
     sig = {s["name"]: s for s in kx.compute_signal_stats(
@@ -256,12 +261,97 @@ def test_geometry():
           f"arc polyline passes the mid point, got {arc[2]}")
 
 
+# Arcs, pad layers and vias in pads on a 4-layer board.  CLK_OUT runs 2 mm
+# straight, then a half circle of radius 2 (start 2,0 - mid 4,2 - end 6,0):
+# 2 + 2*pi mm.  U1.1 is a 1x1 mm round-rect pad (corner radius 0.25) at 10,10.
+# U2 is rotated 30 degrees: its 4 x 0.4 mm pad points up and to the right
+# (counter-clockwise on screen, Y down), so its right end is at 41.73,9.0.
+ARC_PCB = """\
+(kicad_pcb
+  (version 20260206) (generator "pcbnew") (generator_version "10.0")
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" power) (6 "In2.Cu" power) (2 "B.Cu" signal)
+    (13 "F.Paste" user) (15 "B.Paste" user) (1 "F.Mask" user) (3 "B.Mask" user))
+  (segment (start 0 0) (end 2 0) (width 0.2) (layer "F.Cu") (net "CLK_OUT"))
+  (arc (start 2 0) (mid 4 2) (end 6 0) (width 0.2) (layer "F.Cu") (net "CLK_OUT"))
+  (footprint "QFN" (layer "F.Cu") (at 10 10 0)
+    (property "Reference" "U1")
+    (pad "1" smd roundrect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")
+      (roundrect_rratio 0.25) (net "GND")))
+  (footprint "PinHeader" (layer "F.Cu") (at 20 10 0)
+    (property "Reference" "J1")
+    (pad "1" thru_hole circle (at 0 0) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask") (net "GND"))
+    (pad "" np_thru_hole circle (at 0 5) (size 2 2) (drill 2) (layers "*.Cu" "*.Mask")))
+  (footprint "R_0603" (layer "B.Cu") (at 30 10 0)
+    (property "Reference" "R2")
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu" "B.Paste" "B.Mask") (net "GND")))
+  (footprint "Slot" (layer "F.Cu") (at 20 20 0)
+    (property "Reference" "H1")
+    (pad "" np_thru_hole oval (at 0 0) (size 1 3) (drill oval 1 3) (layers "*.Cu" "*.Mask")))
+  (footprint "Shunt" (layer "F.Cu") (at 40 10 30)
+    (property "Reference" "U2")
+    (pad "1" smd rect (at 0 0 30) (size 4 0.4) (layers "F.Cu" "F.Paste" "F.Mask") (net "GND")))
+  (via (at 10 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))
+  (via (at 10.55 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))
+  (via (at 10.75 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))
+  (via (at 10.48 10.48) (size 0.2) (drill 0.1) (layers "F.Cu" "B.Cu") (net "GND"))
+  (via blind (at 30 10) (size 0.4) (drill 0.2) (layers "F.Cu" "In1.Cu") (net "GND"))
+  (via (at 41.56 9.1) (size 0.3) (drill 0.1) (layers "F.Cu" "B.Cu") (net "GND"))
+  (via (at 41.56 10.9) (size 0.3) (drill 0.1) (layers "F.Cu" "B.Cu") (net "GND"))
+)
+"""
+
+
+def test_arcs_pad_layers_vias_in_pads():
+    print("Arcs, pad layers, vias in pads:")
+    bd = _parse(ARC_PCB)
+    check(len(bd["segments"]) == 2, f"segment and arc both read, got {len(bd['segments'])}")
+    check(abs(kx._arc_length((2, 0), (4, 2), (6, 0)) - 2 * math.pi) < 1e-9, "half circle r=2 is 2*pi long")
+    check(abs(kx._arc_length((0, 0), (1, 0), (3, 0)) - 3) < 1e-9, "collinear arc counts as straight")
+    brd = kx.build_board_json(bd)
+    sig = {s["name"]: s for s in brd["signals"]}["CLK_OUT"]
+    check(sig["trace_length_mm"] == round(2 + 2 * math.pi, 4),
+          f"CLK_OUT length 2 + 2*pi mm, got {sig['trace_length_mm']}")
+    arc = sig["trace_segments"][1]
+    check(arc.get("mid_x_mm") == 4.0 and arc.get("mid_y_mm") == 2.0 and arc["length_mm"] == round(2 * math.pi, 4),
+          f"arc in trace_segments with mid point and length, got {arc}")
+
+    pads = {(c["ref"], p["name"]): p for c in brd["components"] for p in c["pads"]}
+    check(pads[("U1", "1")]["layers"] == ["F.Cu", "F.Paste", "F.Mask"],
+          f"top SMD pad layers, got {pads[('U1', '1')]['layers']}")
+    check(pads[("J1", "1")]["layers"] == ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "F.Mask", "B.Mask"],
+          f"THT pad on every copper layer top to bottom, got {pads[('J1', '1')]['layers']}")
+    check(pads[("J1", "")]["layers"] == ["F.Mask", "B.Mask"],
+          f"bare NPTH hole has no copper, got {pads[('J1', '')]['layers']}")
+    check(pads[("H1", "")]["layers"] == ["F.Mask", "B.Mask"],
+          f"bare NPTH slot has no copper, got {pads[('H1', '')]['layers']}")
+    check(pads[("R2", "1")]["layers"] == ["B.Cu", "B.Paste", "B.Mask"],
+          f"back-side SMD pad layers, got {pads[('R2', '1')]['layers']}")
+
+    # Centre and partly overlapping vias are in U1.1; the one 0.1 mm off the
+    # edge and the one outside the rounded corner are not; the blind via
+    # F.Cu-In1.Cu does not reach R2.1 on B.Cu.
+    in_pad = pads[("U1", "1")].get("vias_in_pad", [])
+    check([(v["x_mm"], v["y_mm"]) for v in in_pad] == [(10.0, 10.0), (10.55, 10.0)],
+          f"U1.1 has the centre and the overlapping via, got {in_pad}")
+    check("vias_in_pad" not in pads[("R2", "1")], "blind via on other layers is not in R2.1")
+    # Rotated pad: the via near its raised right end is in the pad, the one
+    # mirrored below the footprint origin is not.
+    in_pad = pads[("U2", "1")].get("vias_in_pad", [])
+    check([(v["x_mm"], v["y_mm"]) for v in in_pad] == [(41.56, 9.1)],
+          f"U2.1 (rotated 30 degrees) has only the via at its right end, got {in_pad}")
+    holes = [h for h in brd["board"]["holes"] if h["kind"] == "via"]
+    want = [[{"ref": "U1", "pad": "1"}]] * 2 + [None] * 3 + [[{"ref": "U2", "pad": "1"}], None]
+    check([h.get("in_pad") for h in holes] == want,
+          f"via holes name their pad, got {[h.get('in_pad') for h in holes]}")
+
+
 def main():
     test_kicad9()
     test_kicad10()
     test_pad_transform()
     test_classification_and_nets()
     test_geometry()
+    test_arcs_pad_layers_vias_in_pads()
     print()
     if _failures:
         print(f"FAILED ({len(_failures)} check(s))")
