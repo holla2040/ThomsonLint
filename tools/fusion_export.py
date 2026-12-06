@@ -444,6 +444,45 @@ def run(_context):
 '''
 
 
+# Runs inside Fusion: does the active document's Electronics Design hold a
+# board? "EDIT .brd" on a design without one CREATES an empty board (issue
+# #26, same Fusion behaviour as EDIT .S<n> creating sheets), so ensure_board()
+# asks first. The design is the .fprj itself or the parent of the active
+# .fsch / .fbrd; its childReferences list the .fbrd if there is one.
+HAS_BOARD_SCRIPT = '''import adsk.core
+def run(_context):
+    app = adsk.core.Application.get()
+    a = app.activeDocument
+    df = a.dataFile if a else None
+    if df is None:
+        print("THOMSONLINT_BOARD unknown no-datafile")
+        return
+    if df.fileExtension == "fbrd":
+        print("THOMSONLINT_BOARD yes")
+        return
+    design = df
+    if df.fileExtension != "fprj":
+        design = None
+        try:
+            design = a.designDataFile  # SchematicDocument / BoardDocument
+        except Exception:
+            pass
+        if design is None:
+            # parentReferences can read empty for a few seconds after a save
+            parents = [p for p in df.parentReferences if p.fileExtension == "fprj"]
+            if not parents:
+                print("THOMSONLINT_BOARD unknown no-design")
+                return
+            design = parents[0]
+    kids = [k.fileExtension for k in design.childReferences]
+    print("THOMSONLINT_BOARD " + ("yes" if "fbrd" in kids else "no"))
+'''
+
+
+class NoBoardError(RuntimeError):
+    """The design has no board; the board pass is skipped, not an error."""
+
+
 LATCH_HINT = (
     "Fusion's execute channel is latched ('command dialog is open' — usually "
     "nothing is visible). Press Escape once in the Fusion window and re-run."
@@ -453,6 +492,7 @@ LATCH_HINT = (
 class Exporter:
     def __init__(self, bridge: FusionBridge):
         self.bridge = bridge
+        self._has_board: bool | None = None
 
     # -- plumbing ----------------------------------------------------------
 
@@ -562,10 +602,33 @@ class Exporter:
         raise CaptureError("schematic editor did not become active after EDIT .S1; "
                            "is an Electronics design open?")
 
+    def design_has_board(self) -> bool | None:
+        """True / False if the design's files say whether a board exists,
+        None if that can't be determined (unsaved design, script refused)."""
+        if self._has_board is not None:
+            return self._has_board
+        result = self.bridge.execute_script(HAS_BOARD_SCRIPT)
+        msg = result.get("message", "") if result.get("success", True) else ""
+        for line in msg.splitlines():
+            if line.startswith("THOMSONLINT_BOARD "):
+                status = line[len("THOMSONLINT_BOARD "):]
+                if status in ("yes", "no"):
+                    self._has_board = status == "yes"
+                    return self._has_board
+        return None
+
     def ensure_board(self) -> None:
         if self._read("electronics.Board", {"pagination": {"limit": 1, "offset": 0}}):
+            self._has_board = True
             return
         self.wait_channel()
+        has = self.design_has_board()
+        if has is False:
+            # EDIT .brd would create an empty board in the user's design.
+            raise NoBoardError("this design has no board")
+        if has is None:
+            print("could not tell whether the design has a board; switching "
+                  "to it anyway", file=sys.stderr)
         self._dispatch("EDIT .brd;")
         for _ in range(20):
             if self._read("electronics.Board", {"pagination": {"limit": 1, "offset": 0}}):
@@ -1072,7 +1135,7 @@ class Exporter:
         if n > 1:
             try:
                 self.ensure_board()
-            except CaptureError:
+            except (CaptureError, NoBoardError):
                 pass  # schematic-only design: fall back to the old order
         order = [numbers[0]] if n == 1 else numbers[1:] + [numbers[0]]
         targets, cmds = [], []
@@ -1255,12 +1318,20 @@ def _copy_images(produced: list[str], out: Path) -> list[Path]:
     return copied
 
 
+SKIPPED_BOARD = ("design has no board — board pass skipped (no board JSON, "
+                 "stackup, DRC or board images); not creating one")
+
+
 def cmd_images(exp: Exporter, args) -> None:
     exp.ensure_schematic()
     out = _out_dir(exp, args, board_side=False)
     produced = exp.images_schematic(_image_prefix(exp, args, False), args.sch_dpi)
-    exp.ensure_board()
-    produced += exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
+    try:
+        exp.ensure_board()
+    except NoBoardError:
+        print(SKIPPED_BOARD)
+    else:
+        produced += exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
     _copy_images(produced, out)
 
 
@@ -1272,7 +1343,15 @@ def cmd_all(exp: Exporter, args) -> None:
         sch_imgs = exp.images_schematic(_image_prefix(exp, args, False), args.sch_dpi)
     else:
         sch_imgs = []
-    cmd_brd(exp, args)
+    try:
+        cmd_brd(exp, args)
+    except NoBoardError:
+        # Never left the schematic, so no EDIT .S1 at the end: a no-op EDIT
+        # arms the dialog latch.
+        print(SKIPPED_BOARD)
+        if not args.skip_images:
+            _copy_images(sch_imgs, out)
+        return
     if not args.skip_images:
         brd_imgs = exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
         _copy_images(sch_imgs + brd_imgs, out)
@@ -1325,6 +1404,10 @@ def main(argv: list[str] | None = None) -> int:
             kept = snapshot_run(out, args._key)
             if kept:
                 print(f"copied this run to {kept}")
+    except NoBoardError:
+        # brd verb on a schematic-only design
+        print(SKIPPED_BOARD, file=sys.stderr)
+        return 2
     except (BridgeError, CaptureError) as exc:
         print(exc, file=sys.stderr)
         return 2
