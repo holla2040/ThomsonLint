@@ -40,7 +40,7 @@ If the design is currently open in Fusion Electronics, capture the export data *
 
 Prerequisite: the Fusion-side setup in README "Reading from Fusion Electronics" (the "Fusion MCP Server" toggle enabled, the WSL `netsh` port-proxy where NAT-mode WSL applies, no modal dialog open). Do live capture only when the design folder lacks a current `*-thomson-export-*.json`, or the user asks for a fresh capture. A folder with a schematic export but no `*-thomson-export-brd.json` is **not** current, even if the schematic version matches: capture again, because a board may have been added since (the tool skips the board pass, and says so, if the design has none).
 
-1.  **Preflight.** `python tools/fusion_bridge.py ping`. A non-zero exit means the session isn't reachable — fall back to the **Manual ULP export path**: ask the user to run `RUN fusion-electronics-all.ulp` in each editor (README §7 Step 1).
+1.  **Preflight.** `python tools/fusion_bridge.py ping`. It names the design of the selected Fusion tab: that is the one to review, even if other designs are open. **Tell the user which design you are reviewing** before going on, and check that design's folder for current exports. If `ping` prints a note that it may not be the selected design, ask the user to select the schematic tab of the one they want, then ping again. A non-zero exit means the session isn't reachable — fall back to the **Manual ULP export path**: ask the user to run `RUN fusion-electronics-all.ulp` in each editor (README §7 Step 1).
 2.  **Capture everything:**
 
     ```bash

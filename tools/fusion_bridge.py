@@ -384,10 +384,53 @@ def _bridge(args) -> FusionBridge:
     return FusionBridge(host=args.fusion_host)
 
 
+# Runs inside Fusion: the selected tab and, if it is an Electronics Design
+# (.fprj), the schematic it holds. The electronics reads only follow a schematic
+# or board tab; on any other tab they return some open design, not necessarily
+# the selected one (issue #28, live-verified 2026-12-07).
+ACTIVE_TAB_SCRIPT = '''import adsk.core, json
+def run(_context):
+    d = adsk.core.Application.get().activeDocument
+    df = d.dataFile if d else None
+    out = {"name": d.name if d else None, "type": df.fileExtension if df else None}
+    if out["type"] == "fprj":
+        out["schematics"] = [k.name for k in df.childReferences if k.fileExtension == "fsch"]
+    print("THOMSONLINT_TAB " + json.dumps(out))
+'''
+
+
+def active_tab(bridge: FusionBridge) -> dict | None:
+    """The selected tab (see ACTIVE_TAB_SCRIPT), None if Fusion won't say."""
+    result = bridge.execute_script(ACTIVE_TAB_SCRIPT)
+    if result.get("success", True):
+        for line in (result.get("message") or "").splitlines():
+            if line.startswith("THOMSONLINT_TAB "):
+                return json.loads(line[len("THOMSONLINT_TAB "):])
+    return None
+
+
 def cmd_ping(args) -> int:
     """Preflight: initialize and confirm an electronics design is open."""
     bridge = _bridge(args)
     try:
+        tab = active_tab(bridge)
+        if tab and tab["type"] == "fprj":
+            if not tab["schematics"]:
+                print(f"Connected to Fusion, but the selected design '{tab['name']}' "
+                      "has no schematic.", file=sys.stderr)
+                return 3
+            design = tab["schematics"][0].removesuffix(" sch").strip()
+            print(f"OK — Fusion reachable at {bridge.host}; design '{design}', "
+                  f"Electronics Design tab '{tab['name']}' selected (the capture "
+                  "switches to its schematic).")
+            return 0
+        if tab is None:
+            print("note: could not check which tab is selected; if several designs "
+                  "are open, the one named here may not be it.", file=sys.stderr)
+        elif tab["type"] not in ("fsch", "fbrd"):
+            print(f"note: the selected tab '{tab['name']}' is not a schematic, board or "
+                  "Electronics Design; if several designs are open, the one named here "
+                  "may not be the one you want. Select its schematic tab.", file=sys.stderr)
         design = bridge.design_name()
         if not design:
             # Reads follow the active editor: with the board tab active the
