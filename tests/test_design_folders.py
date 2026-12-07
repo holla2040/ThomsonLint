@@ -45,8 +45,8 @@ def test_design_key(name, key):
 
 
 # ---------------------------------------------------------------------------
-# History (#24): the folder is the latest run; history/<stamp>/ a complete,
-# self-contained copy of every run
+# History (#24): the folder is the latest run; history/<stamp>/ a copy of every
+# run, except the datasheet PDFs, which stay only in the design folder
 # ---------------------------------------------------------------------------
 
 def _touch(p: Path, text="x"):
@@ -81,8 +81,9 @@ def test_snapshot_copies_the_whole_run_and_leaves_the_folder_as_is(tmp_path):
     dest = rh.snapshot_run(out, "comet")
 
     assert dest == out / "history" / "20261130-214700"
-    for n in RUN_FILES + [PDF, "comet-review.html"]:
+    for n in RUN_FILES + ["comet-review.html"]:
         assert (dest / n).is_file(), n
+    assert not list(dest.rglob("*.pdf"))            # one copy, in the design folder
     assert (dest / "preview" / "comet_sch-img-sch-p1.png").is_file()
     after = sorted(p.relative_to(out) for p in out.rglob("*") if "history" not in p.parts)
     assert after == before                          # copied, not moved
@@ -162,7 +163,7 @@ def test_history_report_points_at_its_own_run(tmp_path):
     paths = [s["path"] for s in json.loads(
         (dest / "comet-findings.json").read_text(encoding="utf-8"))["source_documents"]]
     assert paths == ["exports/comet/history/20261130-214700/comet_sch-img-sch-p1.png",
-                     f"exports/comet/history/20261130-214700/{PDF}",
+                     f"exports/comet/{PDF}",        # shared, not copied
                      "exports/comet/history/20200101-000000/old.png"]
     html = (dest / "comet-review.html").read_text(encoding="utf-8")
     assert 'const REPORT_DIR = "exports/comet/history/20261130-214700";' in html
@@ -209,6 +210,7 @@ def test_gen_report_stamps_export_date_and_copies_the_run(tmp_path):
     dest = out / "history" / "20261130-214700"
     assert (dest / "comet-review.html").is_file() and (dest / "comet-findings.json").is_file()
     assert "Run copied to" in r.stdout
+    assert (out / PDF).is_file() and not list(dest.rglob("*.pdf"))
 
 
 def test_drc_export_uses_export_date():

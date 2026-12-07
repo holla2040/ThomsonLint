@@ -1,9 +1,10 @@
 """Run history for a design folder (issue #24).
 
 ``exports/<design>/`` always holds the latest run. ``history/<stamp>/`` holds a
-complete copy of every run: exports, images, previews, the datasheets it
-cited, the findings file and the HTML report, usable on its own without
-touching any other run's files. The capture (``fusion_export.py``) takes the
+copy of every run: exports, images, previews, the findings file and the HTML
+report, usable without touching any other run's files. Datasheet PDFs are not
+copied: one copy in the design folder serves every run, nothing here deletes
+it, and the copied findings keep pointing at it. The capture (``fusion_export.py``) takes the
 copy at its start (to keep the previous run) and its end; ``gen_report.py``
 takes it again once the report is written, so the run's copy is complete.
 
@@ -126,7 +127,7 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | No
     nothing it is about to replace goes unkept. Files
     already copied are skipped; a later call for the same run (same stamp)
     adds what is new, e.g. the findings and report. In the copy, findings
-    paths that point at ``out`` are pointed at the copy and the HTML report
+    paths to copied files are pointed at the copy and the HTML report
     is regenerated from them, so its links, images and header all describe
     that run.
     """
@@ -134,7 +135,6 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | No
     if not files or (require_exports
                      and not any("-thomson-export-" in f.name for f in files)):
         return None
-    files += sorted(p for p in out.glob("*.pdf") if p.is_file())   # datasheets
     stamp = run_stamp(files)
     dest = out / "history" / stamp
     findings, reports = [], []

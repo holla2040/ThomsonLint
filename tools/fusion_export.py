@@ -292,7 +292,7 @@ def design_key(name: str) -> str:
 
 
 # Run history (issue #24): exports/<design>/ holds the latest run and
-# history/<stamp>/ a complete copy of every run — see tools/run_history.py.
+# history/<stamp>/ a copy of every run (not the datasheets) — see tools/run_history.py.
 # A capture copies the previous run there before replacing its files, and
 # copies itself there when done; gen_report.py adds the findings and report.
 

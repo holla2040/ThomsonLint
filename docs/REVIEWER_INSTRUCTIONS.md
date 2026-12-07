@@ -13,7 +13,7 @@ This document is the single source of truth for how a ThomsonLint review is cond
 
 Every design has its own folder, `exports/<design>/`, created by `tools/fusion_export.py` (and `tools/kicad-export.py`) and named after the design minus a trailing `sch` / `brd` (so `comet sch` + `comet brd` land in `exports/comet/`). **Throughout this document, `exports/` means that design folder:** the exports, the datasheets you fetch, the findings file and the HTML report all go there. A legacy flat `exports/` (files directly inside it, e.g. from the manual ULP path) still works; then the design folder is `exports/` itself.
 
-- `history/<timestamp>/` holds a complete copy of each run (exports, images, datasheets, findings, report), named after the time that run was captured; the design folder itself is always the latest run. Reading an earlier run there is fine — e.g. to compare with it — but **never cite anything under `history/`**: the findings describe the current run.
+- `history/<timestamp>/` holds a copy of each run (exports, images, findings, report), named after the time that run was captured; datasheet PDFs stay only in the design folder and are shared by every run, so never delete them; the design folder itself is always the latest run. Reading an earlier run there is fine — e.g. to compare with it — but **never cite anything under `history/`**: the findings describe the current run.
 - `preview/` holds reviewer-sized copies of the PNG renders (the full-size files can be tens of MB). **View the preview copy, cite the full-size file** (`exports/<design>/<name>.png`) in `evidence[].source`.
 - **Never write working files outside the repository** — no `/tmp`, no scratch copies in your home directory. If you need an intermediate file, put it in the design folder. Reading outside the repo makes Claude Code stop and ask for permission, which breaks unattended runs.
 
@@ -284,7 +284,7 @@ Every row must set `source`. The validator (see closing step) cross-references `
     python tools/gen_report.py exports/<design>/<project_name>-findings.json
     ```
 
-    This produces a self-contained HTML checklist beside the findings file, `exports/<design>/<project_name>-review.html`, headed by the design version the review describes, and copies the complete run to `exports/<design>/history/<timestamp>/`. Users triage each issue there as Open/Accept/Ignore. Verified checks and cross-checks render as read-only sections.
+    This produces a self-contained HTML checklist beside the findings file, `exports/<design>/<project_name>-review.html`, headed by the design version the review describes, and copies the run (all but the datasheet PDFs) to `exports/<design>/history/<timestamp>/`. Users triage each issue there as Open/Accept/Ignore. Verified checks and cross-checks render as read-only sections.
 
     e.  **Open the final message with "Review complete."**, then present a summary table to the user listing each issue with severity, rule ID, and one-line summary; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
 
