@@ -384,6 +384,63 @@ def test_one_sheet_capture_dispatches_no_edit(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Does the design have a board? (#26)
+# ---------------------------------------------------------------------------
+
+class BoardCheckBridge:
+    """Runs HAS_BOARD_SCRIPT against a fake Fusion with a schematic active.
+
+    As in Fusion, the schematic's designDataFile is its own file, not the
+    design's. The parent reads empty for the first ``lag`` calls (after a save).
+    """
+
+    def __init__(self, design_files, lag=0):
+        sch = SimpleNamespace(fileExtension="fsch", childReferences=[])
+        design = SimpleNamespace(
+            fileExtension="fprj",
+            childReferences=[SimpleNamespace(fileExtension=e) for e in design_files])
+        self.sch, self.design, self.lag, self.calls = sch, design, lag, 0
+        self.commands: list[str] = []
+
+    def read(self, entity, obj=None):
+        return {"items": []}
+
+    def run_eagle(self, command):
+        self.commands.append(command)
+        return {"success": True}
+
+    def execute_script(self, src):
+        if "THOMSONLINT_BOARD" not in src:
+            return {"success": True}
+        self.calls += 1
+        self.sch.parentReferences = [] if self.calls <= self.lag else [self.design]
+        doc = SimpleNamespace(dataFile=self.sch, designDataFile=self.sch)
+        app = SimpleNamespace(activeDocument=doc)
+        core = SimpleNamespace(Application=SimpleNamespace(get=lambda: app))
+        lines: list[str] = []
+        ns = {"adsk": SimpleNamespace(core=core), "print": lines.append}
+        exec(src.replace("import adsk.core\n", "", 1), ns)
+        ns["run"](None)
+        return {"success": True, "message": "\n".join(lines)}
+
+
+@pytest.mark.parametrize("lag", [0, 2])
+@pytest.mark.parametrize("files, expected", [(["fsch", "fbrd"], True), (["fsch"], False)])
+def test_board_check_from_the_schematic(monkeypatch, files, expected, lag):
+    monkeypatch.setattr(fx.time, "sleep", lambda _s: None)
+    bridge = BoardCheckBridge(files, lag)
+    assert fx.Exporter(bridge).design_has_board() is expected
+    assert bridge.calls == lag + 1
+
+
+def test_schematic_only_design_gets_no_board_created():
+    bridge = BoardCheckBridge(["fsch"])
+    with pytest.raises(fx.NoBoardError):
+        fx.Exporter(bridge).ensure_board()
+    assert bridge.commands == []
+
+
+# ---------------------------------------------------------------------------
 # Validator: only the design folder itself counts, not history/ or preview/
 # ---------------------------------------------------------------------------
 

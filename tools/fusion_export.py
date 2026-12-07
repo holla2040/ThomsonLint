@@ -448,7 +448,9 @@ def run(_context):
 # board? "EDIT .brd" on a design without one CREATES an empty board (issue
 # #26, same Fusion behaviour as EDIT .S<n> creating sheets), so ensure_board()
 # asks first. The design is the .fprj itself or the parent of the active
-# .fsch / .fbrd; its childReferences list the .fbrd if there is one.
+# .fsch / .fbrd; its childReferences list the .fbrd if there is one. Do not use
+# the document's designDataFile: on a schematic it returns the schematic's own
+# file, which never lists a board (live-verified 2026-12-07).
 HAS_BOARD_SCRIPT = '''import adsk.core
 def run(_context):
     app = adsk.core.Application.get()
@@ -462,18 +464,11 @@ def run(_context):
         return
     design = df
     if df.fileExtension != "fprj":
-        design = None
-        try:
-            design = a.designDataFile  # SchematicDocument / BoardDocument
-        except Exception:
-            pass
-        if design is None:
-            # parentReferences can read empty for a few seconds after a save
-            parents = [p for p in df.parentReferences if p.fileExtension == "fprj"]
-            if not parents:
-                print("THOMSONLINT_BOARD unknown no-design")
-                return
-            design = parents[0]
+        parents = [p for p in df.parentReferences if p.fileExtension == "fprj"]
+        if not parents:
+            print("THOMSONLINT_BOARD unknown no-design")
+            return
+        design = parents[0]
     kids = [k.fileExtension for k in design.childReferences]
     print("THOMSONLINT_BOARD " + ("yes" if "fbrd" in kids else "no"))
 '''
@@ -607,14 +602,19 @@ class Exporter:
         None if that can't be determined (unsaved design, script refused)."""
         if self._has_board is not None:
             return self._has_board
-        result = self.bridge.execute_script(HAS_BOARD_SCRIPT)
-        msg = result.get("message", "") if result.get("success", True) else ""
-        for line in msg.splitlines():
-            if line.startswith("THOMSONLINT_BOARD "):
-                status = line[len("THOMSONLINT_BOARD "):]
-                if status in ("yes", "no"):
-                    self._has_board = status == "yes"
-                    return self._has_board
+        for attempt in range(10):
+            if attempt:
+                time.sleep(1.0)
+            result = self.bridge.execute_script(HAS_BOARD_SCRIPT)
+            msg = result.get("message", "") if result.get("success", True) else ""
+            status = next((line[len("THOMSONLINT_BOARD "):] for line in msg.splitlines()
+                           if line.startswith("THOMSONLINT_BOARD ")), None)
+            if status in ("yes", "no"):
+                self._has_board = status == "yes"
+                return self._has_board
+            if status != "unknown no-design":
+                break
+            # parentReferences can read empty for a few seconds after a save
         return None
 
     def ensure_board(self) -> None:
