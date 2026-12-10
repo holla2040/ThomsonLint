@@ -49,7 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fusion_bridge import DEFAULT_SHARE, BridgeError, FusionBridge, to_fusion_path
-from run_history import clear_generated, now_export_date, snapshot_run
+from run_history import _repo_rel, clear_generated, now_export_date, snapshot_run
 
 VERSION = "1.0"
 
@@ -1240,7 +1240,7 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
         kept = snapshot_run(out, key, require_exports=False)
         cleared = clear_generated(out, key, args.archive_kinds)
         if kept and cleared:
-            print(f"previous run kept in {kept}; cleared {len(cleared)} of its "
+            print(f"previous run kept in {_repo_rel(Path(kept).resolve()) or kept}; cleared {len(cleared)} of its "
                   "file(s) from the design folder")
         args._resolved_out = out
         args._key = key
@@ -1408,7 +1408,7 @@ def run(args: argparse.Namespace) -> int:
         if out is not None:
             kept = snapshot_run(out, args._key)
             if kept:
-                print(f"copied this run to {kept}")
+                print(f"copied this run to {_repo_rel(Path(kept).resolve()) or kept}")
     except NoBoardError:
         # brd verb on a schematic-only design
         print(SKIPPED_BOARD, file=sys.stderr)

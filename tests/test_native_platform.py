@@ -248,11 +248,34 @@ def test_find_claude_rejects_batch_shim(monkeypatch):
             run_review.find_claude()
 
 
-def test_summarize_mirrors_jq():
+def test_summarize_never_dumps_json():
     assert run_review.summarize('{"result": "hi"}')[0] == "hi"
     assert run_review.summarize('{"result": "", "x": 1}')[0] == ""
-    assert run_review.summarize('{"result": null, "x": 1}')[0] == '{"result":null,"x":1}'
+    # A null result used to print the whole envelope (issue #33).
+    assert run_review.summarize('{"result": null, "x": 1}')[0] == ""
+    # So did a result that is the findings JSON itself.
+    assert run_review.summarize('{"result": "{\\"issues\\": []}"}')[0] == ""
+    s = run_review.summarize('{"result": "Review complete.", "total_cost_usd": 4.5,'
+                             ' "num_turns": 37, "duration_ms": 600000}')[0]
+    assert s == "Review complete.\n      Claude   : cost $4.50, 37 turns, 10.0 min"
     assert run_review.summarize('{"structured_output": {"a": 1}}')[1] == {"a": 1}
+
+
+def test_validate_json_one_line_and_only(tmp_path):
+    _copy_repo_subset(tmp_path)
+    out = _validate(tmp_path).stdout
+    assert "Validating ontology.json: SUCCESS" in out
+    assert "against" not in out and "-----" not in out
+    other = tmp_path / "exports" / "Other"
+    other.mkdir(parents=True)
+    (other / "Other-findings.json").write_text("{}", encoding="utf-8")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, "validate_json.py", "--only",
+                        "tests/sample_findings.json"], cwd=tmp_path, env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout
+    assert "Other-findings" not in r.stdout
+    assert "Validating sample_findings.json: SUCCESS" in r.stdout
 
 
 def _run_pipeline(tmp_path, monkeypatch, envelope: dict, rc: int = 0,

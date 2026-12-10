@@ -584,7 +584,6 @@ def load_findings(findings_path: str) -> dict:
             jsonschema.validate(instance=findings, schema=schema)
         except jsonschema.exceptions.ValidationError as e:
             raise ReportError(f"Schema validation error: {e.message}") from e
-        print("Findings JSON validated against schema.")
     return findings
 
 
@@ -634,6 +633,11 @@ def stamp_export_date(findings_path: str) -> None:
         f.write("\n")
 
 
+def _shown(path) -> str:
+    """A path for the console: relative to the repository when inside it."""
+    return run_history._repo_rel(Path(path).resolve()) or str(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate an HTML review report from ThomsonLint findings JSON.")
     parser.add_argument("findings_json", help="Path to the findings JSON file.")
@@ -647,12 +651,15 @@ def main():
 
     try:
         load_findings(args.findings_json)       # check before touching the file
+        # Said once here, not in load_findings: render_report and the
+        # history copy load it again (#33 saw it printed three times).
+        print("Findings JSON validated against schema.")
         stamp_export_date(args.findings_json)
         out_path = render_report(args.findings_json, args.output)
     except ReportError as e:
         print(e, file=sys.stderr)
         sys.exit(1)
-    print(f"Report generated: {out_path}")
+    print(f"Report generated: {_shown(out_path)}")
 
     # The run is complete: copy it, findings and report included, to the
     # design folder's history/<stamp>/ (issue #24). Not for a report written
@@ -663,7 +670,7 @@ def main():
             key = safe_project_name(json.load(f)["project_name"])
         kept = run_history.snapshot_run(folder, key)
         if kept:
-            print(f"Run copied to: {kept}")
+            print(f"Run copied to: {_shown(kept)}")
 
 
 if __name__ == "__main__":

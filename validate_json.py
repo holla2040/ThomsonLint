@@ -4,6 +4,9 @@ import os
 import sys
 
 def validate_json(json_file_path, schema_file_path):
+    """Validate one file; print one line, ``Validating <file>: SUCCESS|FAILURE``
+    (the file name only, issue #33), and the error below it on failure."""
+    label = f"Validating {os.path.basename(json_file_path)}"
     try:
         with open(json_file_path, 'r', encoding='utf-8') as f:
             json_data = json.load(f)
@@ -11,17 +14,17 @@ def validate_json(json_file_path, schema_file_path):
             schema_data = json.load(f)
 
         jsonschema.validate(instance=json_data, schema=schema_data)
-        print(f"Validation successful for {json_file_path} against {schema_file_path}")
+        print(f"{label}: SUCCESS")
         return True
     except jsonschema.exceptions.ValidationError as e:
-        print(f"Validation failed for {json_file_path} against {schema_file_path}:")
+        print(f"{label}: FAILURE")
         print(e)
         return False
     except FileNotFoundError:
-        print(f"Error: One of the files not found. Check paths: {json_file_path}, {schema_file_path}")
+        print(f"{label}: FAILURE (file not found: {json_file_path} or {schema_file_path})")
         return False
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
-        print(f"Error decoding JSON file {json_file_path}: {e}")
+        print(f"{label}: FAILURE (not valid JSON: {e})")
         return False
 
 def find_findings_files():
@@ -58,32 +61,27 @@ if __name__ == "__main__":
 
     all_valid = True
 
-    # Validate ontology.json
-    print(f"Validating {ontology_json}...")
     if not validate_json(ontology_json, ontology_schema):
         all_valid = False
-    print("-" * 30)
-
-    # Validate examples.json
-    print(f"Validating {examples_json}...")
     if not validate_json(examples_json, examples_schema):
         all_valid = False
-    print("-" * 30)
 
-    # Validate findings JSON files (from exports/, the schema sample, and any
-    # extra paths passed on the command line)
-    findings_files = find_findings_files()
-    sample = 'tests/sample_findings.json'
-    if os.path.isfile(sample):
-        findings_files.append(sample)
+    # Findings: every design's under exports/, the schema sample, and any
+    # extra paths on the command line. With --only, just the paths given
+    # (run_review.py checks the one design it reviewed, issue #33).
     extra_args = [a for a in sys.argv[1:] if a.endswith('.json')]
-    findings_files.extend(extra_args)
+    if '--only' in sys.argv[1:]:
+        findings_files = extra_args
+    else:
+        findings_files = find_findings_files()
+        sample = 'tests/sample_findings.json'
+        if os.path.isfile(sample):
+            findings_files.append(sample)
+        findings_files.extend(extra_args)
 
     for fpath in findings_files:
-        print(f"Validating findings: {fpath}...")
         if not validate_json(fpath, findings_schema):
             all_valid = False
-        print("-" * 30)
 
     if all_valid:
         print("All JSON files validated successfully.")

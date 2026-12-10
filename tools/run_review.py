@@ -27,9 +27,10 @@ What it does, in order:
 3. ``claude --print`` with --allowedTools, --model, --output-format json,
    --json-schema <tests/findings_schema.json>, --no-session-persistence and
    --max-budget-usd; the envelope is saved to <design folder>/.claude.output
-4. Prints the envelope's ``result``; if Claude wrote no findings file, writes
+4. Prints Claude's closing message (never the findings JSON or the raw
+   envelope, issue #33) and the cost; if Claude wrote no findings file, writes
    the envelope's ``structured_output`` to <design folder>/<project>-findings.json
-5. validate_json.py, then tools/gen_report.py
+5. validate_json.py --only <this design's findings>, then tools/gen_report.py
 
 Example with overrides (PowerShell):
     $env:THOMSONLINT_MODEL = "claude-sonnet-4-6"; $env:THOMSONLINT_BUDGET = "10"
@@ -196,24 +197,46 @@ def _jq_raw(value) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False)
 
 
+def _is_json_text(text: str) -> bool:
+    t = text.strip()
+    if not t.startswith(("{", "[")):
+        return False
+    try:
+        json.loads(t)
+    except json.JSONDecodeError:
+        return False
+    return True
+
+
 def summarize(envelope_text: str) -> tuple[str, object]:
     """(console summary, structured_output) from the CLI's JSON envelope.
 
-    Mirrors ``jq -r 'if .result then .result else (. | tostring) end'``:
-    jq treats only null/false as false.
+    The summary is Claude's closing message plus one line of run stats. It is
+    never the raw envelope or the findings JSON (issue #33): those are pages
+    long, and both are on disk (.claude.output, the findings file).
     """
     try:
         doc = json.loads(envelope_text)
     except json.JSONDecodeError as exc:
-        raise PipelineError(f"exports/.claude.output is not valid JSON: {exc}") from exc
+        raise PipelineError(f".claude.output is not valid JSON: {exc}") from exc
     if not isinstance(doc, dict):
-        return json.dumps(doc, separators=(",", ":"), ensure_ascii=False), None
+        return "", None
+    lines = []
     result = doc.get("result")
-    if result is None or result is False:
-        summary = json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
-    else:
-        summary = _jq_raw(result)
-    return summary, doc.get("structured_output")
+    if isinstance(result, str) and result.strip() and not _is_json_text(result):
+        lines.append(result.strip())
+    stats = []
+    if isinstance(doc.get("total_cost_usd"), (int, float)):
+        stats.append(f"cost ${doc['total_cost_usd']:.2f}")
+    if isinstance(doc.get("num_turns"), int):
+        stats.append(f"{doc['num_turns']} turns")
+    if isinstance(doc.get("duration_ms"), (int, float)):
+        stats.append(f"{doc['duration_ms'] / 60000:.1f} min")
+    if doc.get("is_error"):
+        stats.append(f"ended with an error ({doc.get('subtype', 'unknown')})")
+    if stats:
+        lines.append("      Claude   : " + ", ".join(stats))
+    return "\n".join(lines), doc.get("structured_output")
 
 
 def _rel(path: Path) -> str:
@@ -294,7 +317,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
 
         envelope = envelope_path.read_text(encoding="utf-8")
         summary, structured = summarize(envelope)
-        print(summary)
+        if summary:
+            print(summary)
 
         # Claude sometimes doesn't write the findings file itself (e.g. its
         # gen_report call was blocked for approval); recover it from the
@@ -306,9 +330,9 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         print(f"ERROR: {exc}")
         return 1
 
-    # -- 4. Validate all JSON files ----------------------------------------
+    # -- 4. Validate this design's findings (not every design's, #33) ------
     print("[5/6] Validate findings report...", flush=True)
-    _run_step([sys.executable, "validate_json.py"])
+    _run_step([sys.executable, "validate_json.py", "--only", _rel(findings)])
 
     # -- 5. Generate HTML report -------------------------------------------
     print("[6/6] Generating HTML report...", flush=True)

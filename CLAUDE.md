@@ -24,7 +24,7 @@ The tools run natively on Windows (PowerShell) and macOS with identical commands
 python -m pip install -r requirements.txt  # if not installed
 python validate_json.py
 ```
-Exits non-zero if any file fails validation.
+Exits non-zero if any file fails validation. Prints one `Validating <file>: SUCCESS|FAILURE` line per file. `--only <findings.json>...` checks the ontology, the examples and just those findings files (what `run_review.py` uses), instead of every design's under `exports/` plus the sample.
 
 ### Generate review instructions file
 ```bash
