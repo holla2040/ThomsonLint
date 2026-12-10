@@ -106,3 +106,24 @@ def test_copper_weights_from_the_export_folder(tmp_path):
     (tmp_path / "copper.json").write_text('{"layers": {"304": 0.5}}', encoding="utf-8")
     fx.apply_copper_weights(stack, tmp_path)
     assert [e["copper_oz"] for e in stack["copper_stack"]] == [None, 0.5]
+
+
+# ---------------------------------------------------------------------------
+# Pour outlines and vias in the board export (issue #37)
+# ---------------------------------------------------------------------------
+
+def test_chain_outline_orders_and_closes():
+    square = [(0, 0, 2, 0), (2, 0, 2, 2), (2, 2, 0, 2), (0, 2, 0, 0)]
+    assert fx.chain_outline(square) == [[0, 0], [2, 0], [2, 2], [0, 2]]
+    # shuffled and one segment reversed: same polygon
+    mixed = [square[0], square[2], (2, 2, 2, 0), square[3]]
+    assert fx.chain_outline(mixed) == [[0, 0], [2, 0], [2, 2], [0, 2]]
+    # not one chain: read order, no exception
+    assert fx.chain_outline([(0, 0, 1, 0), (5, 5, 6, 6)]) == [[0, 0], [5, 5]]
+    assert fx.chain_outline([]) == []
+
+
+def test_thermal_width_is_converted_from_mil():
+    rows = fx.rows_to_mm([{"thermal_width": 10.0, "width": 10.0, "layer": 1}], "mil")
+    assert rows[0]["thermal_width"] == pytest.approx(0.254)
+    assert rows[0]["layer"] == 1

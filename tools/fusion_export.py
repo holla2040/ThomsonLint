@@ -344,7 +344,7 @@ UNIT_TO_MM = {"mm": 1.0, "mil": 0.0254, "inch": 25.4, "mic": 0.001}
 LENGTH_KEYS = frozenset({
     "x", "y", "x1", "y1", "x2", "y2", "xc", "yc",
     "width", "radius", "drill", "diameter", "isolate",
-    "dx", "dy", "length", "spacing",
+    "dx", "dy", "length", "spacing", "thermal_width",
 })
 
 
@@ -422,6 +422,33 @@ def on_pad_fraction(p0, p1, shapes) -> float:
             covered += t1 - t0
             end = t1
     return min(covered, 1.0)
+
+
+def chain_outline(segments: list[tuple]) -> list[list[float]]:
+    """Order a polygon's outline wires ((x1, y1, x2, y2) each) into one
+    vertex list. Fusion returns them in drawing order as a rule; this also
+    copes with reversed or shuffled segments. If they don't form one chain,
+    the vertices are given in read order."""
+    if not segments:
+        return []
+    def same(a, b):
+        return abs(a[0] - b[0]) < 1e-4 and abs(a[1] - b[1]) < 1e-4
+    rest = list(segments[1:])
+    first = segments[0]
+    pts = [(first[0], first[1]), (first[2], first[3])]
+    while rest:
+        end = pts[-1]
+        for i, (x1, y1, x2, y2) in enumerate(rest):
+            if same((x1, y1), end):
+                pts.append((x2, y2)); break
+            if same((x2, y2), end):
+                pts.append((x1, y1)); break
+        else:
+            return [[r4(x1), r4(y1)] for x1, y1, _x2, _y2 in segments]
+        rest.pop(i)
+    if len(pts) > 1 and same(pts[0], pts[-1]):
+        pts.pop()                       # closed: don't repeat the start
+    return [[r4(x), r4(y)] for x, y in pts]
 
 
 def rows_to_mm(rows: list[dict], unit: str | None) -> list[dict]:
@@ -999,6 +1026,15 @@ class Exporter:
                       "drill_mm": r4(h.get("drill", 0))}
                      for h in holes if h.get("board_object_id")]
 
+        # Pours, with every setting Fusion returns and the outline as drawn
+        # (issue #37). The poured fill itself is not readable: it is computed
+        # by Fusion's ratsnest, and only shown in the renders when
+        # fill_visible is true.
+        outline_by_pour: dict[int, list[tuple]] = {}
+        for w in wires:
+            if w.get("poly_pour_object_id"):
+                outline_by_pour.setdefault(w["poly_pour_object_id"], []).append(
+                    (w["x1"], w["y1"], w["x2"], w["y2"]))
         polygons = []
         for pp in pours:
             if not pp.get("signal_object_id") or not copper(pp.get("layer", 0)):
@@ -1009,7 +1045,27 @@ class Exporter:
                 "thermals": bool(pp.get("thermals")),
                 "isolate_mm": r4(pp.get("isolate", 0)),
                 "rank": pp.get("rank", 0),
+                "width_mm": r4(pp.get("width", 0)),
+                "spacing_mm": r4(pp.get("spacing", 0)),
+                "thermal_width_mm": r4(pp.get("thermal_width", 0)),
+                "orphans": bool(pp.get("orphans")),
+                "hatched": bool(pp.get("hatched")),
+                "fill_style": pp.get("fill_style"),
+                "connection_style": pp.get("connection_style"),
+                "fill_visible": bool(pp.get("fill_visible")),
+                "outline_mm": chain_outline(outline_by_pour.get(pp.get("object_id"), [])),
             })
+
+        # Every via: where it is, its net, size and layer span (issue #37).
+        # diameter 0 means "from the design rules" (restring), not known here.
+        vias_out = [{
+            "signal": signal_by_id.get(v.get("signal_object_id", 0), {}).get("name", ""),
+            "x_mm": r4(v["x"]), "y_mm": r4(v["y"]),
+            "drill_mm": r4(v.get("drill", 0)),
+            "diameter_mm": r4(v["diameter"]) if v.get("diameter") else None,
+            "start_layer": v.get("start_layer"),
+            "end_layer": v.get("end_layer"),
+        } for v in vias]
 
         # -- signals with trace aggregates --
         wires_by_signal: dict[int, list[dict]] = {}
@@ -1147,7 +1203,7 @@ class Exporter:
             "components": components,
             "board": {"area": area, "layers_used": layers_used,
                       "layer_count": layer_count, "holes": holes_out,
-                      "polygons": polygons},
+                      "polygons": polygons, "vias": vias_out},
             "signals": signals_out,
             "analysis": {
                 "component_edge_distances": edge,

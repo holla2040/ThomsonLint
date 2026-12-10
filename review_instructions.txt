@@ -69,7 +69,7 @@ Then continue with the Process below against the now-populated export folder.
 
 Notes:
 - **Intentional deltas vs. the ULP output** (all verified favorable or neutral; full list in `docs/Direct_Read_Feasibility.md`): `nets[].class.clearance_mm` is `null` (not exposed by the MCP surface); `board.area` is the true board-outline bounding box (layer-20 wires *and* circles — round boards work), not EAGLE's drawing extent, so `component_edge_distances` measures against the real edge; routing and pours on Fusion inner-copper layers 257–303 are fully counted (the ULP was blind to them); there is no `-img-cu-L19-Unrouted.png` (that ULP render was a misclassification — airwires are already visible in every copper PNG); JSON is UTF-8, so no Latin-1 decode workaround is needed for files this tool wrote.
-- Reads follow the **active editor**; the tool handles all switching itself. `python tools/fusion_bridge.py read electronics.<Class>` remains available for ad-hoc queries against whichever editor is active.
+- Reads follow the **active editor**; the tool handles all switching itself. `python tools/fusion_bridge.py read electronics.<Class>` remains available for ad-hoc queries against whichever editor is active, but during a review prefer the exports: vias and pour settings are in the board export (issue #37), and anything read live has to be cited from a file you write in the export folder.
 - The export ULPs remain in `tools/` **solely for the manual fallback path** (no live Fusion HTTP endpoint, or a human running them at the EAGLE prompt).
 
 ---
@@ -127,7 +127,7 @@ If a ThomsonLint JSON export file is provided (identified by the `"thomsonlint_v
 
 *   Complete component list with attributes, package info, and board placement coordinates
 *   Full net connectivity with pin directions, net classes, and signal classification (power, ground, clock, differential)
-*   Board layout data: dimensions, layer stackup, polygons/pours, DRC errors, mounting holes
+*   Board layout data: dimensions, layer stackup, polygons/pours, DRC errors, mounting holes. `board.vias[]` lists every via (net, position, drill, diameter — null when it comes from the design rules — and start/end layer), and `board.polygons[]` carries each pour's full settings (width, spacing, isolate, thermals and thermal width, orphans, hatching, rank, `fill_visible`) and its outline as `outline_mm` vertices. Use these for via placement, stitching density, via current capacity and pour coverage instead of reading Fusion live: a live read can't be repeated from the exports and isn't citable (issue #37). The poured fill itself is not in the data (Fusion computes it); when `fill_visible` is false the renders show pour outlines only, so say so rather than inferring a gap in the plane.
 *   Pre-computed analysis: decoupling proximity, ESD proximity, floating inputs, single-pin nets, component edge distances, ground plane detection
 *   **No Connect pins are intentional.** A pin whose direction is `NC`, and any unused connector pin, is never a floating-input (`SCH_FLOAT_001`) or single-pin-net finding. Do not recommend tying it to ground or a supply. That rule covers inputs of active devices only.
 *   Layer stackup (when `<project>-thomson-export-stack.json` is present): physical copper-layer ordering top→inner→bottom from `copper_stack[]`, the full used-vs-unused layer table from `all_layers[]`, and `copper_layer_count`. Use this whenever a finding involves return paths, stripline/microstrip behavior, or claims about which layer references which.
