@@ -1411,6 +1411,8 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
         key = args.design or design_key(_design_name(exp, board_side))
         out = Path(args.out) if args.out else Path(args.exports_root) / key
         out.mkdir(parents=True, exist_ok=True)
+        if "brd" in args.archive_kinds and not getattr(args, "no_board", False):
+            load_copper_config(out)     # a bad copper.json stops here (#39)
         kept = snapshot_run(out, key, require_exports=False)
         cleared = clear_generated(out, key, args.archive_kinds)
         if kept and cleared:
@@ -1461,6 +1463,92 @@ def cmd_sch(exp: Exporter, args) -> None:
 COPPER_FILE = "copper.json"
 
 
+def _strip_trailing_commas(text: str) -> tuple[str, list[int]]:
+    """Remove commas that directly precede ``}`` or ``]`` (outside strings).
+    Returns the new text and the 1-based line of each comma removed."""
+    out, lines, i, n = [], [], 0, len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                lines.append(text.count("\n", 0, i) + 1)
+            else:
+                out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out), lines
+
+
+def load_copper_config(folder: Path) -> dict | None:
+    """Read and check the designer's ``copper.json`` (issues #36, #39).
+
+    None when there is no file. A file that is not valid raises CaptureError
+    naming the line and column, so the capture stops before anything is
+    reviewed: a bad file used to be ignored with a warning nobody saw, and
+    the review then assumed 1 oz. Trailing commas are accepted with a note.
+    """
+    path = folder / COPPER_FILE
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise CaptureError(f"{path}: not UTF-8 text ({exc}). Fix or remove it, "
+                           "then capture again.") from exc
+    try:
+        cfg = json.loads(text)
+    except json.JSONDecodeError as exc:
+        relaxed, commas = _strip_trailing_commas(text)
+        try:
+            cfg = json.loads(relaxed) if commas else None
+        except json.JSONDecodeError:
+            cfg = None
+        if cfg is None:
+            raise CaptureError(
+                f"{path} is not valid JSON: {exc.msg} at line {exc.lineno}, "
+                f"column {exc.colno}. Expected e.g. "
+                '{"default_oz": 1, "layers": {"Top": 2, "Bottom": 2}}. '
+                "Fix it, then capture again.") from exc
+        print(f"note: {path}: accepted trailing comma(s) on line(s) "
+              f"{', '.join(map(str, commas))}", file=sys.stderr)
+    problems = []
+    if not isinstance(cfg, dict):
+        problems.append("the top level must be an object { ... }")
+    else:
+        default = cfg.get("default_oz")
+        if default is not None and not _is_oz(default):
+            problems.append(f"default_oz must be a positive number, not {default!r}")
+        layers = cfg.get("layers", {})
+        if not isinstance(layers, dict):
+            problems.append('"layers" must be an object, e.g. {"Top": 2}')
+        else:
+            problems += [f"layer {k!r}: copper weight must be a positive number, "
+                         f"not {v!r}" for k, v in layers.items() if not _is_oz(v)]
+    if problems:
+        raise CaptureError(f"{path}: " + "; ".join(problems)
+                           + ". Fix it, then capture again.")
+    return cfg
+
+
+def _is_oz(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+
 def apply_copper_weights(stack: dict, folder: Path) -> None:
     """Give each copper_stack entry a ``copper_oz`` (issue #36).
 
@@ -1468,18 +1556,17 @@ def apply_copper_weights(stack: dict, folder: Path) -> None:
     file the designer writes in the export folder, ``copper.json``:
     ``{"default_oz": 1, "layers": {"Bottom": 2}}`` (layers by name or number).
     Without it ``copper_oz`` is null and ``copper_weight_source`` says why.
+    An invalid file raises CaptureError (``load_copper_config``).
     """
-    path = folder / COPPER_FILE
-    cfg = None
-    if path.is_file():
-        try:
-            cfg = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(cfg, dict):
-                raise ValueError("not a JSON object")
-        except (ValueError, UnicodeDecodeError) as exc:
-            print(f"warning: ignoring {path}: {exc}", file=sys.stderr)
-            cfg = None
+    cfg = load_copper_config(folder)
     layers_cfg = (cfg or {}).get("layers") or {}
+    known = {e["layer_name"] for e in stack.get("copper_stack", [])} | {
+        str(e["layer_number"]) for e in stack.get("copper_stack", [])}
+    for name in layers_cfg:
+        if name not in known:
+            print(f"warning: {COPPER_FILE}: layer {name!r} is not a copper layer of "
+                  f"this board (copper layers: {', '.join(sorted(known))})",
+                  file=sys.stderr)
     default = (cfg or {}).get("default_oz")
     for entry in stack.get("copper_stack", []):
         oz = layers_cfg.get(entry["layer_name"],

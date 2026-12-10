@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -127,3 +128,71 @@ def test_thermal_width_is_converted_from_mil():
     rows = fx.rows_to_mm([{"thermal_width": 10.0, "width": 10.0, "layer": 1}], "mil")
     assert rows[0]["thermal_width"] == pytest.approx(0.254)
     assert rows[0]["layer"] == 1
+
+
+# ---------------------------------------------------------------------------
+# copper.json: checked at capture, a bad file stops it (issue #39)
+# ---------------------------------------------------------------------------
+
+def _stack():
+    return {"copper_stack": [
+        {"index": 0, "position": "top", "layer_number": 1, "layer_name": "Top"},
+        {"index": 1, "position": "bottom", "layer_number": 304, "layer_name": "Bottom"}]}
+
+
+def test_invalid_copper_json_names_line_and_column(tmp_path):
+    # Turbo's first attempt: several objects after "layers".
+    (tmp_path / "copper.json").write_text(
+        '{\n    "default_oz": 1,\n    "layers": {\n        "Top": 2\n    }, {\n'
+        '        "Bottom": 2\n    }\n}\n', encoding="utf-8")
+    with pytest.raises(fx.CaptureError, match=r"copper\.json is not valid JSON: .* "
+                                               r"at line 5, column 8"):
+        fx.load_copper_config(tmp_path)
+    with pytest.raises(fx.CaptureError):
+        fx.apply_copper_weights(_stack(), tmp_path)
+
+
+def test_trailing_commas_are_accepted_with_a_note(tmp_path, capsys):
+    # Turbo's second attempt (issue #39), plus a comma inside a string.
+    (tmp_path / "copper.json").write_text(
+        '{\n    "default_oz": 1,\n    "note": "a, }",\n    "layers": {\n'
+        '        "Top": 2,\n        "Bottom": 2,\n    },\n}\n', encoding="utf-8")
+    stack = _stack()
+    fx.apply_copper_weights(stack, tmp_path)
+    assert [e["copper_oz"] for e in stack["copper_stack"]] == [2, 2]
+    assert "accepted trailing comma(s) on line(s) 6, 7" in capsys.readouterr().err
+
+
+def test_copper_json_values_are_checked(tmp_path, capsys):
+    f = tmp_path / "copper.json"
+    for text, msg in [('[1, 2]', "top level must be an object"),
+                      ('{"default_oz": "1"}', "default_oz must be a positive number"),
+                      ('{"layers": [2]}', '"layers" must be an object'),
+                      ('{"layers": {"Top": 0}}', "layer 'Top': copper weight"),
+                      ('{"layers": {"Top": true}}', "layer 'Top': copper weight")]:
+        f.write_text(text, encoding="utf-8")
+        with pytest.raises(fx.CaptureError, match=msg):
+            fx.load_copper_config(tmp_path)
+    f.write_text('{"layers": {"Top": 2, "Botom": 2}}', encoding="utf-8")
+    fx.apply_copper_weights(_stack(), tmp_path)
+    assert "layer 'Botom' is not a copper layer of this board" in capsys.readouterr().err
+    f.unlink()
+    assert fx.load_copper_config(tmp_path) is None
+
+
+def test_bad_copper_json_stops_the_capture_before_the_last_run_is_cleared(tmp_path):
+    out = tmp_path / "exports" / "d"
+    out.mkdir(parents=True)
+    old = out / "d-thomson-export-brd.json"
+    old.write_text("{}", encoding="utf-8")
+    (out / "copper.json").write_text('{"layers": {"Top": 2,}', encoding="utf-8")
+
+    def args(verb, no_board=False):
+        return SimpleNamespace(design="d", out=None, exports_root=str(tmp_path / "exports"),
+                               archive_kinds=fx.ARCHIVE_KINDS[verb], no_board=no_board)
+    for a in (args("all"), args("brd")):
+        with pytest.raises(fx.CaptureError, match="line 1, column 22"):
+            fx._out_dir(None, a, board_side=False)
+        assert old.exists()                  # nothing archived or cleared
+    # A schematic-only capture doesn't need copper weights.
+    assert fx._out_dir(None, args("all", no_board=True), board_side=False) == out
