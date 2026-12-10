@@ -61,3 +61,48 @@ def test_exporter_read_normalises_every_page():
     rows = exp._read("electronics.Wire")
     assert [r["x"] for r in rows] == pytest.approx([25.4, 50.8])
     assert [r["width"] for r in rows] == pytest.approx([0.254, 0.508])
+
+
+# ---------------------------------------------------------------------------
+# Wire on pad and copper weight (issue #36)
+# ---------------------------------------------------------------------------
+
+def test_wire_on_its_own_pad_is_not_trace():
+    import math
+    rect = ("rect", 0.0, 0.0, 2.0, 1.0, 0.0)          # 2 x 1 mm pad at origin
+    # A wire ending at the pad centre: half of the 2 mm pad length is on it.
+    assert math.isclose(fx.on_pad_fraction((-3, 0), (0, 0), [rect]), 1 / 3)
+    # Entirely on the pad (a neck-down drawn on the pad itself).
+    assert fx.on_pad_fraction((-0.5, 0), (0.5, 0), [rect]) == 1.0
+    # Missing it.
+    assert fx.on_pad_fraction((-3, 2), (3, 2), [rect]) == 0.0
+    # Rotated 90 degrees: now 1 mm wide along x.
+    rot = ("rect", 0.0, 0.0, 2.0, 1.0, 90.0)
+    assert math.isclose(fx.on_pad_fraction((-2, 0), (2, 0), [rot]), 0.25)
+    # Joining two thermal pads: only the gap between them is trace; an
+    # overlap is not counted twice.
+    a, b = ("rect", 0.0, 0.0, 2.0, 1.0, 0.0), ("rect", 3.0, 0.0, 2.0, 1.0, 0.0)
+    assert math.isclose(fx.on_pad_fraction((0, 0), (3, 0), [a, b]), 2 / 3)
+    assert math.isclose(fx.on_pad_fraction((-1, 0), (1, 0), [a, a]), 1.0)
+    # Through-hole pad: a circle.
+    circ = ("circle", 0.0, 0.0, 1.0)
+    assert math.isclose(fx.on_pad_fraction((-3, 0), (3, 0), [circ]), 1 / 3)
+
+
+def test_copper_weights_from_the_design_folder(tmp_path):
+    stack = {"copper_stack": [
+        {"index": 0, "position": "top", "layer_number": 1, "layer_name": "Top"},
+        {"index": 1, "position": "bottom", "layer_number": 304, "layer_name": "Bottom"}]}
+    fx.apply_copper_weights(stack, tmp_path)
+    assert [e["copper_oz"] for e in stack["copper_stack"]] == [None, None]
+    assert stack["copper_weight_source"].startswith("unknown")
+
+    (tmp_path / "copper.json").write_text(
+        '{"default_oz": 1, "layers": {"Bottom": 2}}', encoding="utf-8")
+    fx.apply_copper_weights(stack, tmp_path)
+    assert [e["copper_oz"] for e in stack["copper_stack"]] == [1, 2]
+    assert "designer-supplied" in stack["copper_weight_source"]
+
+    (tmp_path / "copper.json").write_text('{"layers": {"304": 0.5}}', encoding="utf-8")
+    fx.apply_copper_weights(stack, tmp_path)
+    assert [e["copper_oz"] for e in stack["copper_stack"]] == [None, 0.5]

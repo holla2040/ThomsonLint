@@ -74,7 +74,7 @@ Follow this multi-step process:
 2.  **Pre-Review Assessment.** Analyze the user's request and any uploaded design files. If the design is open in Fusion Electronics and `exports/` has no current `*-thomson-export-*.json`, run **Step 0 — Live Fusion Capture** first to populate it. Before starting the detailed review, determine if critical design-specific context is missing. This includes, but is not limited to:
     *   Datasheets for critical ICs (e.g., power converters, MCUs, transceivers).
     *   Component values or ratings (e.g., inductor saturation current, fuse ratings, capacitor values).
-    *   PCB manufacturing specifications (e.g., layer stackup, copper weight, dielectric material). Before asking the user, check `exports/` for `<project>-thomson-export-stack.json` — if present, ingest it and only ask the user for what the stackup JSON does not provide (typically dielectric material and copper weight).
+    *   PCB manufacturing specifications (e.g., layer stackup, copper weight, dielectric material). Before asking the user, check `exports/` for `<project>-thomson-export-stack.json` — if present, ingest it and only ask the user for what the stackup JSON does not provide (typically dielectric material and copper weight). The Fusion API does not expose copper thickness: `copper_stack[].copper_oz` is filled only when the designer has written `copper.json` in the design folder (`copper_weight_source` says which). When it is null, do not stop to ask: assume 1 oz outer, state the assumption in every finding that depends on it, and recommend creating `copper.json`, e.g. `{"default_oz": 1, "layers": {"Bottom": 2}}`, so the next capture records it.
     *   Pinout or functional descriptions for all non-obvious connectors or signals.
 
 3.  **Self-Retrieve Missing Datasheets.** For any critical ICs or components identified in the design, you MUST first attempt to find and retrieve their datasheets yourself using web search. Search for the exact part number (e.g., "TPS54302 datasheet", "STM32F407 datasheet"). Only after you have exhausted your ability to find the datasheet should you ask the user to provide it. If a component carries an LCSC part number (prefix `C` followed by digits, e.g., `C84817`), fetch its product page directly at `https://www.lcsc.com/product-detail/<LCSC_PN>.html` instead of a generic web search — this is faster and more reliable than search, and the page links to the manufacturer datasheet. See KB Appendix L for vendor part-number conventions.
@@ -124,7 +124,7 @@ Cross-reference the JSON data with the per-layer image PNGs (see "Layer Stack & 
 
 In addition to the schematic and board JSON exports, ThomsonLint produces a stackup JSON and a set of high-resolution PNG renders. When present in `exports/`, treat them as first-class inputs:
 
-*   **`<project>-thomson-export-stack.json`** — physical copper-layer order (`copper_stack[]`), full `all_layers[]` table, `copper_layer_count`, and `board_description`. Use whenever a finding involves return paths, stripline/microstrip behavior, plane references, or layer-count claims.
+*   **`<project>-thomson-export-stack.json`** — physical copper-layer order (`copper_stack[]`, with `copper_oz` per layer when the designer supplied `copper.json`), full `all_layers[]` table, `copper_layer_count`, and `board_description`. Use whenever a finding involves return paths, stripline/microstrip behavior, plane references, or layer-count claims.
 *   **`<project>-thomson-export-drc.json`** — Fusion's own DRC results from the last DRC run in Fusion (`errors[]` with `code`, `description`, `type`, `state`, `layer`, `x_mm`/`y_mm`; `state: "approved"` means the designer waived it). Treat each active error as a lead to confirm against the board JSON, not as a finding on its own; cite this file when a finding rests on it. `error_count: 0` may just mean DRC was never run — say so rather than claiming the board is clean.
 *   **`<project>-img-sch-p<N>.png`** — one PNG per schematic sheet (300 DPI default). Cite when claiming completeness gaps that depend on absence (e.g., "U1 has no decoupling shown") — absences are easier to confirm visually than from JSON.
 *   **`<project>-img-silk-top.png`, `<project>-img-silk-bot.png`** — silkscreen renders. Cite for legibility, ref-des placement, fiducial presence, polarity/orientation marker, or component-courtyard-overlap claims.
@@ -612,10 +612,12 @@ before beginning the review.
       ],
       "recommended_actions": [
         "Place input capacitors (Cin) as close as possible to the VIN and GND pins of the buck converter IC.",
-        "Minimize the loop formed by Cin, the switching node, and the IC ground."
+        "Minimize the loop formed by Cin, the switching node, and the IC ground.",
+        "Judge hot-loop and switch-node size from the copper geometry in the board images, not summed wire length; wire lying on top of same-signal pads (e.g. joining extra thermal pads of a MOSFET footprint) is not added loop length."
       ],
       "kb_references": [
-        "Section 4.1.2 Power & SMPS: Buck Converter Layout"
+        "Section 4.1.2 Power & SMPS: Buck Converter Layout",
+        "Appendix O.1a: Reviewing Neck-Downs, Copper Weight, and Trace over Pads"
       ]
     },
     {
@@ -4773,7 +4775,7 @@ before beginning the review.
       "id": "PWR_TRACE_003",
       "name": "Trace width sized for continuous current per IPC-2152 with derating",
       "domain": ["Power", "Thermal"],
-      "description": "Every power-carrying trace must be sized for its continuous current using IPC-2152 (or IPC-2221) as the basis, then derated for real conditions. Starting point: approximately 1 mm (40 mil) width per 2 A on a 1 oz external layer; use 2-3 oz copper for continuous currents above roughly 10 A. IPC tables assume airflow and ambient conditions real products rarely match, so apply a 15-20% margin on top of table minimums, and derate further for inner layers (worse heat dissipation), sealed enclosures, continuous duty, and elevated ambient temperature. The narrowest point in the path (neckdowns at pads, connector pins, fuses, MOSFET drains) sets the limit, not the nominal width.",
+      "description": "Every power-carrying trace must be sized for its continuous current using IPC-2152 (or IPC-2221) as the basis, then derated for real conditions. Starting point: approximately 1 mm (40 mil) width per 2 A on a 1 oz external layer; use 2-3 oz copper for continuous currents above roughly 10 A. IPC tables assume airflow and ambient conditions real products rarely match, so apply a 15-20% margin on top of table minimums, and derate further for inner layers (worse heat dissipation), sealed enclosures, continuous duty, and elevated ambient temperature. The narrowest point in the path (neckdowns at pads, connector pins, fuses, MOSFET drains) sets the limit, not the nominal width, but its length matters: a short neck-down (roughly a few mm or less, especially the segment entering a pad narrower than the trace) is cooled by the wide copper and the pad/package on both sides and does not reach the steady-state rise IPC-2152 gives for an infinitely long trace of that width, so it is normal practice and not by itself a finding. Copper weight is not exposed by the Fusion API; use a per-layer copper weight from the stackup export if present, otherwise state the assumption (1 oz / 35 um outer) and ask the designer to confirm.",
       "applies_to": ["Power Trace", "Power Net", "PCB Layout"],
       "conditions": {
         "trace_carries_significant_continuous_current": true,
@@ -4789,11 +4791,16 @@ before beginning the review.
       "recommended_actions": [
         "Verify each power trace with an IPC-2152-based calculator for temperature rise, resistance, voltage drop, and dissipation; apply a 15-20% derating margin over table minimums.",
         "Evaluate the narrowest section of the path (pad necks, connector pins, fuse holders) separately from the nominal trace width.",
+        "Judge the narrowest width that persists over a meaningful length, not the export's per-net min_width_mm global minimum (often a neck-down at a pad); check the board images and segment data for where the narrow width occurs and how long it runs before flagging.",
+        "Still flag long narrow runs, neck-downs long relative to their width, very high current density in the neck, and many neck-downs in series; sanity-check each neck's resistance, voltage drop, I2R dissipation, and fusing margin at fault current.",
+        "State the copper weight used: take it from the stackup export when it provides one, otherwise assume 1 oz (35 um) outer and recommend the designer confirm; 2 oz roughly doubles cross-section but raises capacity only about 1.6-1.7x (I = k * dT^0.44 * A^0.725 per IPC-2221).",
+        "Do not count wire lying on top of a same-signal pad (e.g. copper joining extra thermal pads of a footprint) as free trace width or length.",
         "Move to 2-3 oz copper, parallel traces on multiple layers, or dedicated planes for high-current rails; consider copper bus bars above ~100 A.",
         "Prefer external layers for high-current routing, keep power tracks short, and use 45-degree or curved bends."
       ],
       "kb_references": [
         "Appendix O.1: Track Width vs. Current Capacity",
+        "Appendix O.1a: Reviewing Neck-Downs, Copper Weight, and Trace over Pads",
         "Appendix O.2: High-Current Design Discipline"
       ]
     },
@@ -6230,6 +6237,23 @@ before beginning the review.
         "summary": "A reversed-polarity or 12 V adapter that fits the same jack destroys the board, and a short downstream can burn traces.",
         "recommended_actions": [
           "Add reverse-polarity protection (P-MOSFET or Schottky), an overvoltage-protection switch, a TVS at the jack, and a fuse or PTC sized for the traces and wiring."
+        ]
+      }
+    },
+    {
+      "id": "EX_PWR_011",
+      "title": "Motor-driver net: pad neck-down acceptable, long narrow run is not",
+      "description": "A 3 A motor-driver output net is routed 2.5 mm wide on the outer layer up to an HTSSOP-16 driver, then necks down to 0.4 mm for the last 0.8 mm onto the 0.45 mm-wide pin pad; the export reports min_width_mm = 0.4 for the net. Elsewhere on the same net, a 0.4 mm segment runs 18 mm between two connectors to clear a via field. Copper weight is not in the stackup export. The short neck at the pad is cooled by the wide trace and the package and is normal practice; the 18 mm run behaves like a free 0.4 mm trace and is roughly a 1 A geometry on assumed 1 oz copper.",
+      "triggered_rules": ["PWR_TRACE_003"],
+      "expected_issue": {
+        "rule_id": "PWR_TRACE_003",
+        "severity": "Major",
+        "domain": "Power",
+        "summary": "The net's 0.4 mm minimum width is flagged only for the 18 mm run between the connectors, which is undersized for 3 A on assumed 1 oz copper; the 0.8 mm neck-down onto the HTSSOP pad is acceptable and is not the finding.",
+        "recommended_actions": [
+          "Widen the 18 mm run (or add a parallel trace or pour on another layer) to the IPC-2152 width for 3 A with derating.",
+          "Leave the short pad neck-down as is; confirm its voltage drop and dissipation are small at 3 A.",
+          "Confirm the actual outer-layer copper weight with the designer, since the capture does not provide it."
         ]
       }
     },
@@ -7671,6 +7695,18 @@ Conductor sizing is governed by **IPC-2221** and **IPC-2152** (temperature rise 
 - For very high currents, use parallel traces on multiple layers, dedicated power/ground planes instead of trace-only routing, or (above ~100 A, e.g. inverters and EV systems) copper bus bars.
 - Removing solder mask over a power trace to expose (and optionally tin) the copper is a low-cost capacity boost, at the price of an exposed conductor — confirm it is acceptable for the product's environment.
 
+### O.1a Reviewing Neck-Downs, Copper Weight, and Trace over Pads (`PWR_TRACE_003`, `PWR_BUCK_001`)
+
+**Neck-downs are judged by length, not just width.** Trace current capacity is a thermal problem distributed along the conductor. IPC-2152 charts give the steady-state temperature rise of an effectively infinite trace of a given width. A short neck-down — roughly a few mm or less, and especially the segment that enters a pad — is heated over only a short length and conducts its heat along the copper into the wide trace on one side and the pad, package, and its copper on the other, so it never reaches the chart's temperature rise for its width. Routing a wide trace up to a package whose pads are narrower than the trace (HTSSOP, QFN, power-MOSFET leads such as a SON/Q3A drain) and necking down for the last fraction of a mm to a few mm is normal, unavoidable practice and is **not** by itself an undersized-trace finding.
+
+- **Evaluate the narrowest width that persists over a meaningful length**, not the global minimum. The export's per-net `min_width_mm` is a single global minimum and is frequently a neck-down at a pad; before concluding a net is undersized, look at the board images and the segment data to see where the narrow width occurs and how long it runs.
+- **Still flag:** long narrow runs (any segment many mm long at the narrow width — size it per IPC-2152 like any trace); neck-downs that are long relative to their width (as a guide, a neck much longer than ~5–10× its width starts to behave like a free trace); very high current density in the neck; and many neck-downs in series along one path (each adds resistance and local heating, and they do not share the cooling benefit of a single short neck).
+- **Sanity-check the neck itself:** compute its resistance and voltage drop at the operating current (R = ρ·L / (w·t), ρ ≈ 1.7×10⁻⁸ Ω·m for copper, more when hot) and its dissipation (I²R); confirm the fault/surge current stays well below the fusing current of that cross-section for the fault duration. A neck that drops tens of mV or dissipates a significant fraction of a watt at nominal current deserves a finding even if it is short.
+
+**Copper weight is not available from the capture.** The Fusion API does not expose layer copper thickness. If the stackup export carries a per-layer copper weight (e.g. a `copper_oz` field with a source note), use it and cite it. Otherwise state the assumption explicitly in the finding (default: 1 oz / 35 µm on outer layers, 0.5–1 oz inner) and recommend the designer confirm the actual weight with the fabricator order. Heavier copper changes the result: 2 oz outer roughly doubles the cross-section, but not the current capacity — per the IPC-2221 relation I = k·ΔT^0.44·A^0.725, capacity scales roughly with A^0.7–0.75, so doubling the copper raises capacity by about 1.6–1.7×, not 2×.
+
+**Trace on top of pads is not free trace.** Footprints with extra thermal pads (e.g. a power MOSFET whose drain pads are added as separate pads in the library and joined by copper on the PCB) produce wire segments that lie on top of same-signal pad copper. That copper adds neither length nor resistance in the way a free trace does, and it should not count toward switch-node length, hot-loop length, or a net's narrowest width. The Fusion capture already leaves such wire out: `trace_length_mm` excludes wire lying on a pad of its own signal (reported separately as `on_pad_length_mm`, and per segment as `on_pad_mm`), and a wire that lies wholly on pads does not set `min_width_mm`. Judge the hot loop and switch-node area (`PWR_BUCK_001`) from the geometry in the board images — the physical outline of the copper island between the switching device, the inductor, and the input capacitor — not from a summed wire length.
+
 ### O.2 High-Current Design Discipline (`PWR_VIA_001`, `PWR_POUR_001`)
 
 **Source:** JLCPCB, JLCPCB Blog, https://jlcpcb.com/blog — article "The Engineer's Guide to High Current PCB Design" (https://jlcpcb.com/blog/high-current-pcb-design-guide-2026).
@@ -7678,7 +7714,7 @@ Conductor sizing is governed by **IPC-2221** and **IPC-2152** (temperature rise 
 There is no single current threshold that makes a board "high current" — treat a board as high-current whenever current flow becomes critical to its electrical and thermal design. High-current design is *system-level*: traces, vias, planes, connectors, pads, and return paths form one power system; no single wide trace or calculator result solves it alone.
 
 **The five recurring failure modes:**
-1. **Undersized traces** — thermal runaway starts at narrow sections: neckdowns at pads, connector pins, fuses, and MOSFET drains. The narrowest point in the path sets the limit, so evaluate necks separately from the nominal trace width.
+1. **Undersized traces** — thermal runaway starts at narrow sections: neckdowns at pads, connector pins, fuses, and MOSFET drains. The narrowest point in the path sets the limit, so evaluate necks separately from the nominal trace width — accounting for their length (a short neck entering a pad runs much cooler than a long run of the same width; see O.1a).
 2. **Insufficient via capacity** — a single via forces the full current through a small plated barrel and becomes a hotspot. Power inputs, regulator outputs, MOSFET connections, battery terminals, and motor-driver paths need **via arrays**, placed directly at the supported pad or copper region so current does not funnel through a narrow copper neck to reach them (`PWR_VIA_001`).
 3. **Poor plane continuity** — broken planes, thin necks, and unnecessary cutouts lengthen return paths and add voltage drop (see O.3).
 4. **IPC-table over-reliance** — IPC-2152 tables assume conditions (airflow, copper, ambient) that real products rarely match. Apply a **15–20% derating margin** on top of table minimums, more for sealed enclosures, continuous load, or no airflow.

@@ -704,6 +704,23 @@
       }
     },
     {
+      "id": "EX_PWR_011",
+      "title": "Motor-driver net: pad neck-down acceptable, long narrow run is not",
+      "description": "A 3 A motor-driver output net is routed 2.5 mm wide on the outer layer up to an HTSSOP-16 driver, then necks down to 0.4 mm for the last 0.8 mm onto the 0.45 mm-wide pin pad; the export reports min_width_mm = 0.4 for the net. Elsewhere on the same net, a 0.4 mm segment runs 18 mm between two connectors to clear a via field. Copper weight is not in the stackup export. The short neck at the pad is cooled by the wide trace and the package and is normal practice; the 18 mm run behaves like a free 0.4 mm trace and is roughly a 1 A geometry on assumed 1 oz copper.",
+      "triggered_rules": ["PWR_TRACE_003"],
+      "expected_issue": {
+        "rule_id": "PWR_TRACE_003",
+        "severity": "Major",
+        "domain": "Power",
+        "summary": "The net's 0.4 mm minimum width is flagged only for the 18 mm run between the connectors, which is undersized for 3 A on assumed 1 oz copper; the 0.8 mm neck-down onto the HTSSOP pad is acceptable and is not the finding.",
+        "recommended_actions": [
+          "Widen the 18 mm run (or add a parallel trace or pour on another layer) to the IPC-2152 width for 3 A with derating.",
+          "Leave the short pad neck-down as is; confirm its voltage drop and dissipation are small at 3 A.",
+          "Confirm the actual outer-layer copper weight with the designer, since the capture does not provide it."
+        ]
+      }
+    },
+    {
       "id": "EX_EMC_006",
       "title": "USB and sensor-cable connectors on opposite board edges",
       "description": "A product places its USB connector on the left edge and a sensor cable connector on the right edge, with a buck converter and MCU clock between them. It fails radiated emissions at the clock harmonics.",

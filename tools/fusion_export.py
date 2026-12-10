@@ -348,6 +348,82 @@ LENGTH_KEYS = frozenset({
 })
 
 
+# -- wire-on-pad clipping (issue #36) ----------------------------------------
+# A wire drawn on top of a pad of its own signal is pad copper, not trace: it
+# must not add to the net's trace length, nor set its minimum width (a short
+# neck-down onto a pad narrower than the trace, or a link between extra
+# thermal pads that a footprint cannot connect itself).
+
+def _clip_interval(p0, p1, t_lo=0.0, t_hi=1.0, box=None):
+    """Liang-Barsky: the [t0, t1] part of p0->p1 inside the axis-aligned
+    ``box`` = (xmin, ymin, xmax, ymax), or None."""
+    (x0, y0), (x1, y1) = p0, p1
+    dx, dy = x1 - x0, y1 - y0
+    xmin, ymin, xmax, ymax = box
+    for pk, qk in ((-dx, x0 - xmin), (dx, xmax - x0), (-dy, y0 - ymin), (dy, ymax - y0)):
+        if pk == 0:
+            if qk < 0:
+                return None
+            continue
+        t = qk / pk
+        if pk < 0:
+            t_lo = max(t_lo, t)
+        else:
+            t_hi = min(t_hi, t)
+        if t_lo > t_hi:
+            return None
+    return (t_lo, t_hi)
+
+
+def segment_interval_in_rect(p0, p1, cx, cy, dx, dy, angle_deg):
+    """[t0, t1] of segment p0->p1 inside a dx x dy rectangle centred on
+    (cx, cy) and rotated by ``angle_deg`` (an SMD pad), or None."""
+    a = math.radians(-angle_deg)
+    ca, sa = math.cos(a), math.sin(a)
+
+    def local(pt):
+        x, y = pt[0] - cx, pt[1] - cy
+        return (x * ca - y * sa, x * sa + y * ca)
+    return _clip_interval(local(p0), local(p1), box=(-dx / 2, -dy / 2, dx / 2, dy / 2))
+
+
+def segment_interval_in_circle(p0, p1, cx, cy, r):
+    """[t0, t1] of segment p0->p1 inside a circle (a through-hole pad), or None."""
+    (x0, y0), (x1, y1) = p0, p1
+    dx, dy = x1 - x0, y1 - y0
+    fx, fy = x0 - cx, y0 - cy
+    a = dx * dx + dy * dy
+    c = fx * fx + fy * fy - r * r
+    if a == 0:
+        return (0.0, 1.0) if c <= 0 else None
+    b = 2 * (fx * dx + fy * dy)
+    disc = b * b - 4 * a * c
+    if disc < 0:
+        return None
+    sq = math.sqrt(disc)
+    t0, t1 = max(0.0, (-b - sq) / (2 * a)), min(1.0, (-b + sq) / (2 * a))
+    return (t0, t1) if t0 < t1 else None
+
+
+def on_pad_fraction(p0, p1, shapes) -> float:
+    """Fraction of segment p0->p1 inside the union of pad ``shapes``:
+    ("rect", cx, cy, dx, dy, angle) or ("circle", cx, cy, r)."""
+    spans = []
+    for sh in shapes:
+        iv = (segment_interval_in_rect(p0, p1, *sh[1:]) if sh[0] == "rect"
+              else segment_interval_in_circle(p0, p1, *sh[1:]))
+        if iv:
+            spans.append(iv)
+    spans.sort()
+    covered, end = 0.0, 0.0
+    for t0, t1 in spans:
+        t0 = max(t0, end)
+        if t1 > t0:
+            covered += t1 - t0
+            end = t1
+    return min(covered, 1.0)
+
+
 def rows_to_mm(rows: list[dict], unit: str | None) -> list[dict]:
     """Convert the length fields of ``rows`` from ``unit`` to millimetres, in place."""
     if unit is None or unit == "mm":
@@ -946,31 +1022,71 @@ class Exporter:
             sid = v.get("signal_object_id", 0)
             via_count_by_signal[sid] = via_count_by_signal.get(sid, 0) + 1
 
+        # Pad copper per signal name and layer (None = every copper layer,
+        # through-hole), to keep wire lying on its own pads out of the trace
+        # aggregates (issue #36). An SMD's layer is 1 (top) or 16 (bottom);
+        # Fusion's bottom copper may be numbered 304, so map 16 to the
+        # bottom-most used copper layer.
+        used_cu = sorted((l["number"] for l in layers
+                          if l.get("used") and is_copper_layer(l["number"], l["name"])),
+                         key=copper_rank)
+        bottom_cu = used_cu[-1] if used_cu else 16
+        pads_by_signal: dict[str, list[tuple]] = {}
+        for row in smds:
+            if row.get("signal") and row.get("dx") and row.get("dy"):
+                lay = row.get("layer", 1)
+                lay = bottom_cu if lay == 16 and 16 not in used_cu else lay
+                pads_by_signal.setdefault(row["signal"], []).append(
+                    (lay, ("rect", row["x"], row["y"], row["dx"], row["dy"],
+                           row.get("angle", 0.0))))
+        for row in tht_pads:
+            if row.get("signal") and row.get("diameter"):
+                pads_by_signal.setdefault(row["signal"], []).append(
+                    (None, ("circle", row["x"], row["y"], row["diameter"] / 2)))
+
         signals_out = []
         for s in signals:
             name = s["name"]
-            total = 0.0
+            total = on_pad = 0.0
             min_w, max_w, seg_count = 99999.0, 0.0, 0
+            min_all = 99999.0
             segs = []
+            pad_shapes = pads_by_signal.get(name, [])
             for w in wires_by_signal.get(s["object_id"], []):
                 if not copper(w.get("layer", 0)):
                     continue
-                total += math.hypot(w["x2"] - w["x1"], w["y2"] - w["y1"])
+                p0, p1 = (w["x1"], w["y1"]), (w["x2"], w["y2"])
+                # Fusion's own length is right for arcs too; the chord is the
+                # fallback. The on-pad share is taken along the chord.
+                seg_len = w.get("length") or math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+                frac = on_pad_fraction(p0, p1, [sh for lay, sh in pad_shapes
+                                                if lay is None or lay == w["layer"]])
+                total += seg_len * (1 - frac)
+                on_pad += seg_len * frac
                 width = w.get("width", 0)
-                min_w, max_w = min(min_w, width), max(max_w, width)
+                min_all = min(min_all, width)
+                if frac < 0.999:          # some of it is trace, not pad
+                    min_w = min(min_w, width)
+                max_w = max(max_w, width)
                 seg_count += 1
-                segs.append({"layer": w["layer"],
-                             "x1_mm": r4(w["x1"]), "y1_mm": r4(w["y1"]),
-                             "x2_mm": r4(w["x2"]), "y2_mm": r4(w["y2"]),
-                             "width_mm": r4(width)})
+                seg = {"layer": w["layer"],
+                       "x1_mm": r4(w["x1"]), "y1_mm": r4(w["y1"]),
+                       "x2_mm": r4(w["x2"]), "y2_mm": r4(w["y2"]),
+                       "width_mm": r4(width)}
+                if frac > 0:
+                    seg["on_pad_mm"] = r4(seg_len * frac)
+                segs.append(seg)
             if seg_count == 0:
                 min_w = 0.0
+            elif min_w == 99999.0:        # every wire lies on pads
+                min_w = min_all
             entry = {
                 "name": name,
                 "is_power": is_power_net(name),
                 "is_ground": is_ground_net(name),
                 "is_clock": is_clock_net(name),
                 "trace_length_mm": r4(total),
+                "on_pad_length_mm": r4(on_pad),
                 "min_width_mm": r4(min_w),
                 "max_width_mm": r4(max_w),
                 "via_count": via_count_by_signal.get(s["object_id"], 0),
@@ -1068,9 +1184,11 @@ class Exporter:
             "copper_stack": copper_stack,
             "copper_layer_count": len(used_copper),
             "board_description": board.get("description", ""),
-            "design_rule_note": ("Per-layer thickness/material lives in the .dru "
-                                 "file; not accessible from ULP. Export the .dru "
-                                 "alongside this JSON."),
+            "design_rule_note": ("Per-layer copper thickness and dielectric "
+                                 "material are not exposed by the Fusion API "
+                                 "(nor to ULPs: they live in the design rules). "
+                                 "Copper weight can be given in copper.json in "
+                                 "the design folder; see copper_weight_source."),
         }
         return brd, stack
 
@@ -1284,11 +1402,46 @@ def cmd_sch(exp: Exporter, args) -> None:
     _record(args, out / f"{name}-thomson-export-sch.json", doc, info)
 
 
+COPPER_FILE = "copper.json"
+
+
+def apply_copper_weights(stack: dict, folder: Path) -> None:
+    """Give each copper_stack entry a ``copper_oz`` (issue #36).
+
+    Fusion's API does not expose layer copper thickness, so it comes from a
+    file the designer writes in the design folder, ``copper.json``:
+    ``{"default_oz": 1, "layers": {"Bottom": 2}}`` (layers by name or number).
+    Without it ``copper_oz`` is null and ``copper_weight_source`` says why.
+    """
+    path = folder / COPPER_FILE
+    cfg = None
+    if path.is_file():
+        try:
+            cfg = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(cfg, dict):
+                raise ValueError("not a JSON object")
+        except (ValueError, UnicodeDecodeError) as exc:
+            print(f"warning: ignoring {path}: {exc}", file=sys.stderr)
+            cfg = None
+    layers_cfg = (cfg or {}).get("layers") or {}
+    default = (cfg or {}).get("default_oz")
+    for entry in stack.get("copper_stack", []):
+        oz = layers_cfg.get(entry["layer_name"],
+                            layers_cfg.get(str(entry["layer_number"]), default))
+        entry["copper_oz"] = oz if isinstance(oz, (int, float)) else None
+    stack["copper_weight_source"] = (
+        f"{COPPER_FILE} in the design folder (designer-supplied)" if cfg is not None
+        else f"unknown: the Fusion API does not expose layer copper thickness; "
+             f"write {COPPER_FILE} in the design folder, e.g. "
+             '{"default_oz": 1, "layers": {"Bottom": 2}}')
+
+
 def cmd_brd(exp: Exporter, args) -> None:
     exp.ensure_board()
     out = _out_dir(exp, args, board_side=True)
     info = exp.document_info()
     brd, stack = exp.gather_board()
+    apply_copper_weights(stack, out)
     brd["document"] = info
     name = _design_name(exp, board_side=True)
     _record(args, out / f"{name}-thomson-export-brd.json", brd, info)

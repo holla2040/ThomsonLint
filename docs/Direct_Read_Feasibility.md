@@ -97,7 +97,7 @@ The guaranteed post-`RUN` latch disappears with the `RUN`s themselves, and
 | `board.holes` | `electronics.Hole` (`x`, `y`, `drill`) | schema verified; design had none |
 | `board.polygons` | `electronics.PolyPour` (`layer`, `isolate`, `rank`, `thermals` + `hatched`, `orphans`, `thermal_width`) via `signal_object_id` → `Signal.name` | schema verified; design had none — needs a poured design (comet) for parity |
 | `signals[]` name/classification | `electronics.Signal.name` + client-side heuristics | verified |
-| `signals[]` trace aggregates (`trace_length_mm`, min/max width, `segment_count`) | derive from `electronics.Wire` rows (`signal_object_id`, `layer`, `width`, endpoints) — same arithmetic the ULP runs | client-side |
+| `signals[]` trace aggregates (`trace_length_mm`, min/max width, `segment_count`) | derive from `electronics.Wire` rows (`signal_object_id`, `layer`, `width`, endpoints, `length`) | client-side; **intentional delta since issue #36:** wire lying on a pad of its own signal (`electronics.Smd` rectangles, `electronics.Pad` circles) is left out of `trace_length_mm` and reported as `on_pad_length_mm` (per segment: `on_pad_mm`), a wire wholly on pads does not set `min_width_mm`, and arcs use Fusion's `length` instead of the chord — the ULP counted all of it |
 | `signals[].trace_segments[]` | the same `Wire` rows, verbatim | schema-verified (test board unrouted — zero signal-parented copper wires; comet parity diff must exercise this) |
 | `signals[].via_count` | `electronics.Via` — richer than the ULP (drill, diameter, layer span, tenting flags) | schema verified; design unrouted |
 | `analysis.component_edge_distances` | derive: `Element` positions vs. outline bbox | client-side |
@@ -111,7 +111,7 @@ The guaranteed post-`RUN` latch disappears with the `RUN`s themselves, and
 | `all_layers[]` | `electronics.Layer` (`number`, `name`, `used`, `visible`) + the `IsCopperLayer` port | verified (with the `used` caveat above) |
 | `copper_stack[]` physical order | same `CopperRank` logic, client-side | port |
 | `board_description` | `electronics.Board.description` | field verified (empty on test design) |
-| per-layer thickness / material | not exposed — **same gap the ULP has** (.dru not reachable); no regression | parity |
+| per-layer thickness / material | not exposed — **same gap the ULP has** (.dru not reachable); no regression. Re-checked 2026-12-09 on 2707.1.23 Insider: no electronics_read entity and no `adsk.electron` member carries copper thickness or design rules (issue #36). Copper weight now comes from a designer-written `copper.json` in the design folder → `copper_stack[].copper_oz` + `copper_weight_source` | parity; Autodesk API request |
 
 ### DRC results (`-thomson-export-drc.json`) — new, no ULP counterpart
 
