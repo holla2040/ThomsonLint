@@ -157,13 +157,34 @@ const DESIGN_INFO = {{DESIGN_INFO}};
 // "exports/<design>/history/<stamp>"), or null outside exports/.
 const REPORT_DIR = {{REPORT_DIR}};
 
+// The history/<stamp> folder name for a report in a run's history copy,
+// null for the live report in the design folder.
+const RUN_STAMP = {{RUN_STAMP}};
+
 const SEVERITY_ORDER = ["Critical", "Major", "Minor", "Advisory", "Informational"];
-const storageKey = "thomsonlint-review-" + FINDINGS_DATA.project_name;
+// Triage statuses (issue #32). The live report keeps the original key, so its
+// statuses carry over from run to run; each history copy has its own, so
+// opening one never overwrites the live report's (or another run's).
+const liveKey = "thomsonlint-review-" + FINDINGS_DATA.project_name;
+const storageKey = RUN_STAMP ? liveKey + "@" + RUN_STAMP : liveKey;
+// The export fingerprint of the run the live statuses were last opened with.
+const liveFingerprintKey = liveKey + ":fingerprint";
 
 function loadStatuses() {
-  try { return JSON.parse(localStorage.getItem(storageKey)) || {}; } catch(e) { return {}; }
+  let raw = localStorage.getItem(storageKey);
+  if (raw === null && RUN_STAMP && DESIGN_INFO.fingerprint
+      && localStorage.getItem(liveFingerprintKey) === DESIGN_INFO.fingerprint) {
+    // First open of the history copy of the run the live report shows:
+    // start from its statuses, and keep them, so a later run doesn't change them.
+    raw = localStorage.getItem(liveKey);
+    if (raw !== null) localStorage.setItem(storageKey, raw);
+  }
+  try { return JSON.parse(raw) || {}; } catch(e) { return {}; }
 }
 function saveStatuses(s) { localStorage.setItem(storageKey, JSON.stringify(s)); }
+if (!RUN_STAMP && DESIGN_INFO.fingerprint) {
+  try { localStorage.setItem(liveFingerprintKey, DESIGN_INFO.fingerprint); } catch(e) {}
+}
 let statuses = loadStatuses();
 
 function findingKey(issue, idx) { return (issue.rule_id || "_") + ":" + idx; }
@@ -608,6 +629,9 @@ def render_report(findings_path: str, output_dir: str | None = None) -> str:
     design_info = collect_design_info(findings_path, findings["project_name"])
     html = html.replace("{{DESIGN_INFO}}", json.dumps(design_info, ensure_ascii=False))
     html = html.replace("{{REPORT_DIR}}", json.dumps(run_history._repo_rel(Path(output_dir))))
+    out = Path(output_dir).resolve()
+    html = html.replace("{{RUN_STAMP}}", json.dumps(
+        out.name if out.parent.name == "history" else None))
     os.makedirs(output_dir, exist_ok=True)
     out_path = os.path.join(output_dir, safe_project_name(findings["project_name"]) + "-review.html")
     with open(out_path, "w", encoding="utf-8") as f:

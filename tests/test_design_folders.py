@@ -170,6 +170,9 @@ def test_history_report_points_at_its_own_run(tmp_path):
     assert "history/20261130-214700/comet_sch-img-sch-p1.png" in html
     top = (out / "comet-review.html").read_text(encoding="utf-8")
     assert 'const REPORT_DIR = "exports/comet";' in top
+    # Own triage statuses per history copy (issue #32)
+    assert 'const RUN_STAMP = "20261130-214700";' in html
+    assert "const RUN_STAMP = null;" in top
     # the original findings are unchanged
     assert json.loads(findings.read_text(encoding="utf-8"))["source_documents"][0][
         "path"] == "exports/comet/comet_sch-img-sch-p1.png"
@@ -191,6 +194,52 @@ def test_report_href_resolves_inside_the_reports_folder(tmp_path):
     got = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True,
                                     check=True).stdout)
     assert got[:2] == ["comet-img-sch-p1.png", "preview/comet-img-sch-p1.png"]
+
+
+def test_history_report_keeps_its_own_statuses(tmp_path):
+    """Issue #32: a history copy never writes the live report's statuses; on
+    first open it starts from them only if it is a copy of the same run."""
+    node = __import__("shutil").which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = gen_report.HTML_TEMPLATE
+    code = src[src.index("const liveKey"):src.index("let statuses = loadStatuses();")]
+    script = """
+const store = %s;
+const localStorage = {getItem: k => k in store ? store[k] : null,
+                      setItem: (k, v) => { store[k] = String(v); }};
+const FINDINGS_DATA = {project_name: "Power"};
+const RUN_STAMP = %s;
+const DESIGN_INFO = {fingerprint: %s};
+""" + code + """
+const got = loadStatuses();
+saveStatuses(Object.assign(got, {"X:9": "Ignored"}));
+console.log(JSON.stringify({got: loadStatuses(), store}));
+"""
+    live = {"thomsonlint-review-Power": '{"A:0": "Accepted"}',
+            "thomsonlint-review-Power:fingerprint": "sha256:aaa"}
+
+    def run(store, stamp, fp):
+        js = tmp_path / "t.js"
+        js.write_text(script % (json.dumps(store), json.dumps(stamp), json.dumps(fp)),
+                      encoding="utf-8")
+        return json.loads(subprocess.run([node, str(js)], capture_output=True,
+                                         text=True, check=True).stdout)
+
+    # copy of the same run: starts from the live statuses, saves to its own key
+    r = run(live, "20261208-212800", "sha256:aaa")
+    assert r["got"] == {"A:0": "Accepted", "X:9": "Ignored"}
+    assert r["store"]["thomsonlint-review-Power"] == '{"A:0": "Accepted"}'
+    assert "thomsonlint-review-Power@20261208-212800" in r["store"]
+    # an older run: starts empty
+    r = run(live, "20261207-211700", "sha256:old")
+    assert r["got"] == {"X:9": "Ignored"}
+    assert r["store"]["thomsonlint-review-Power"] == '{"A:0": "Accepted"}'
+    # the live report: original key, records its fingerprint
+    r = run(live, None, "sha256:new")
+    assert r["store"]["thomsonlint-review-Power:fingerprint"] == "sha256:new"
+    assert json.loads(r["store"]["thomsonlint-review-Power"]) == {
+        "A:0": "Accepted", "X:9": "Ignored"}
 
 
 def test_gen_report_stamps_export_date_and_copies_the_run(tmp_path):

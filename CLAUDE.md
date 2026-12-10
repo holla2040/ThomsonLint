@@ -48,7 +48,7 @@ Mechanical coverage gate. Schema-validates the findings file, lists every PDF / 
 ```bash
 python tools/gen_report.py exports/<design>/<project_name>-findings.json [--output DIR]
 ```
-Takes a findings JSON file (see `tests/findings_schema.json` for the schema; `tests/sample_findings.json` for a worked example) and generates a self-contained HTML report beside it (`exports/<design>/<project_name>-review.html`; `--output` overrides). The header shows the design version from the capture's export JSONs plus an export-file fingerprint. The report renders three sections: `issues` (interactive Open/Accept/Ignore triage with localStorage persistence), `verified_checks` (read-only — analyses confirmed OK), and `cross_checks` (read-only — design-wide multi-rule analyses).
+Takes a findings JSON file (see `tests/findings_schema.json` for the schema; `tests/sample_findings.json` for a worked example) and generates a self-contained HTML report beside it (`exports/<design>/<project_name>-review.html`; `--output` overrides). The header shows the design version from the capture's export JSONs plus an export-file fingerprint. The report renders three sections: `issues` (interactive Open/Accept/Ignore triage with localStorage persistence: key `thomsonlint-review-<project>` for the live report, `…@<history stamp>` for a history copy, seeded once from the live key when the export fingerprints match — issue #32), `verified_checks` (read-only — analyses confirmed OK), and `cross_checks` (read-only — design-wide multi-rule analyses).
 
 ## Reviewer Paths
 
