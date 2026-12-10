@@ -692,3 +692,61 @@ def test_leave_design_document(capsys):
                                "THOMSONLINT_DESIGN no-schematic\n"})).leave_design_document()
     with pytest.raises(fx.CaptureError, match="could not check"):
         fx.Exporter(DocBridge({"success": False, "error": "dialog"})).leave_design_document()
+
+
+# ---------------------------------------------------------------------------
+# Report: ThomsonLint branch/commit (issue #40)
+# ---------------------------------------------------------------------------
+
+def test_git_source_and_stamp(tmp_path):
+    src = gen_report.git_source(REPO)
+    if src is None:
+        pytest.skip("not a git checkout")
+    assert re.fullmatch(r"[0-9a-f]{7,}", src["commit"])
+    assert set(src) == {"branch", "commit", "release"}
+    assert gen_report.git_source(tmp_path) is None          # not a checkout
+
+    f = tmp_path / "x-findings.json"
+    f.write_text(json.dumps({"project_name": "x", "issues": []}), encoding="utf-8")
+    gen_report.stamp_source(str(f), {"branch": "feat", "commit": "abc1234", "release": None})
+    gen_report.stamp_source(str(f), {"branch": "main", "commit": "fff0000", "release": None})
+    doc = json.loads(f.read_text(encoding="utf-8"))
+    assert doc["thomsonlint_source"] == {"branch": "feat", "commit": "abc1234", "release": None}
+    gen_report.stamp_source(str(f), None)                    # no git: unchanged
+    assert json.loads(f.read_text(encoding="utf-8")) == doc
+
+
+def _run_js(tmp_path, script):
+    node = __import__("shutil").which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = tmp_path / "t.js"
+    js.write_text(script, encoding="utf-8")
+    return json.loads(subprocess.run([node, str(js)], capture_output=True, text=True,
+                                     check=True).stdout)
+
+
+def test_header_names_the_branch_only_off_main(tmp_path):
+    src = gen_report.HTML_TEMPLATE
+    fn = src[src.index("function renderDesignVersion"):src.index("function imageHrefFromSource")]
+    script = """
+const esc = s => String(s);
+const el = {style: {}};
+const document = {getElementById: () => el};
+const DESIGN_INFO = {documents: []};
+const EMBEDDED = null;
+let FINDINGS_DATA;
+""" + fn + """
+const out = %s.map(s => { FINDINGS_DATA = {thomsonlint_source: s}; el.innerHTML = "";
+                          renderDesignVersion(); return el.innerHTML; });
+console.log(JSON.stringify(out));
+"""
+    cases = [{"branch": "board-export-vias-pours", "commit": "d14c879", "release": None},
+             {"branch": None, "commit": "d14c879", "release": None},
+             {"branch": "main", "commit": "1df71ad", "release": None},
+             {"branch": "feat", "commit": "1df71ad", "release": "v1.0"},
+             None]
+    got = _run_js(tmp_path, script % json.dumps(cases))
+    assert got[0] == "ThomsonLint: branch board-export-vias-pours, commit d14c879"
+    assert got[1] == "ThomsonLint: detached HEAD, commit d14c879"
+    assert got[2:] == ["", "", ""]

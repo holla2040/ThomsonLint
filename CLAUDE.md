@@ -161,7 +161,7 @@ Each rule includes: `id`, `name`, `domain`, `description`, `applies_to`, `condit
 Each example includes: `id`, `title`, `description`, `triggered_rules`, `expected_issue`
 
 ### Findings File Structure (output of a review)
-Top-level fields: `project_name`, `review_date`, `export_date` (same key and format as the exports, issue #25; `gen_report.py` fills it in), `source_documents`, `issues`, `verified_checks`, `cross_checks`. The three findings arrays share one entry shape — see `tests/findings_schema.json` and `tests/sample_findings.json`.
+Top-level fields: `project_name`, `review_date`, `export_date` (same key and format as the exports, issue #25; `gen_report.py` fills it in), `thomsonlint_source` (`branch` / `commit` / `release` of the ThomsonLint checkout, filled in once by `gen_report.py` from git so history copies keep it; the report header shows it only when the review did not come from `main` or a release tag — issue #40), `source_documents`, `issues`, `verified_checks`, `cross_checks`. The three findings arrays share one entry shape — see `tests/findings_schema.json` and `tests/sample_findings.json`.
 
 - **`issues[]`** — problems requiring designer triage. Severity, description, recommended_actions all required.
 - **`verified_checks[]`** — analyses the agent performed where the result was OK. Read-only in the report. Crucial: do NOT omit a verification because nothing was wrong; the verification itself is a deliverable.

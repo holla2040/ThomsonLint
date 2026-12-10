@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -395,6 +396,10 @@ function renderDesignVersion() {
   });
   const scope = {schematic: "schematic only", board: "board layout only"}[FINDINGS_DATA.review_scope];
   if (scope) lines.unshift(`Review scope: ${scope} (partial review)`);
+  // Which ThomsonLint made it, only when not main or a release (issue #40).
+  const src = FINDINGS_DATA.thomsonlint_source;
+  if (src && !src.release && src.branch !== "main")
+    lines.push(`ThomsonLint: ${src.branch ? "branch " + src.branch : "detached HEAD"}, commit ${src.commit}`);
   if (EMBEDDED) lines.unshift(`Shared copy: exported ${EMBEDDED.exported_at.replace("T", " ").replace("Z", " UTC")} with its triage statuses`);
   if (DESIGN_INFO.fingerprint) lines.push(`Export fingerprint: ${DESIGN_INFO.fingerprint} (${DESIGN_INFO.files.length} export file${DESIGN_INFO.files.length === 1 ? "" : "s"})`);
   el.innerHTML = lines.map(esc).join("<br>");
@@ -687,6 +692,44 @@ def stamp_export_date(findings_path: str) -> None:
         f.write("\n")
 
 
+def git_source(repo: Path | None = None) -> dict | None:
+    """Branch, short commit and release tag of the ThomsonLint checkout
+    (issue #40); None when it is not a git checkout or git is missing."""
+    repo = repo or Path(__file__).resolve().parent.parent
+
+    def git(*args):
+        try:
+            r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                               text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+    commit = git("rev-parse", "--short", "HEAD")
+    if not commit:
+        return None
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    return {"branch": None if branch in (None, "HEAD") else branch,
+            "commit": commit,
+            "release": git("describe", "--tags", "--exact-match", "HEAD")}
+
+
+def stamp_source(findings_path: str, source: dict | None) -> None:
+    """Record ``thomsonlint_source`` in the findings file unless it already
+    has one: stored in the file, so a report regenerated later (history
+    copies) still names the checkout that made the review."""
+    if not source:
+        return
+    with open(findings_path, encoding="utf-8") as f:
+        findings = json.load(f)
+    if not isinstance(findings, dict) or "thomsonlint_source" in findings:
+        return
+    findings["thomsonlint_source"] = source
+    with open(findings_path, "w", encoding="utf-8") as f:
+        json.dump(findings, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
 def _shown(path) -> str:
     """A path for the console: relative to the repository when inside it."""
     return run_history._repo_rel(Path(path).resolve()) or str(path)
@@ -709,6 +752,7 @@ def main():
         # history copy load it again (#33 saw it printed three times).
         print("Findings JSON validated against schema.")
         stamp_export_date(args.findings_json)
+        stamp_source(args.findings_json, git_source())
         out_path = render_report(args.findings_json, args.output)
     except ReportError as e:
         print(e, file=sys.stderr)
