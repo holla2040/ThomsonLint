@@ -72,6 +72,9 @@ header .meta { font-size: .85rem; color: #64748b; margin-top: 4px; }
 .badge.Cross { background: #7c3aed; }
 .rule-id { font-family: monospace; font-size: .82rem; color: #475569; }
 .domain-tag { font-size: .72rem; background: #e2e8f0; color: #475569; padding: 1px 7px; border-radius: 3px; }
+.scope-tag { font-size: .72rem; font-weight: 600; padding: 1px 7px; border-radius: 3px; }
+.scope-Schematic { background: #ede9fe; color: #5b21b6; }
+.scope-Board { background: #dcfce7; color: #166534; }
 .card-summary { margin-top: 6px; font-size: .92rem; }
 .card-details { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e2e8f0; font-size: .85rem; color: #475569; display: none; }
 .card-details.open { display: block; }
@@ -470,6 +473,7 @@ function buildEvidenceHtml(evidence) {
 
 function buildDetails(item) {
   let details = "";
+  if (item.scope) details += `<dt>Scope</dt><dd>${esc(item.scope)}</dd>`;
   if (item.description) details += `<dt>Description</dt><dd>${esc(item.description)}</dd>`;
   const evHtml = buildEvidenceHtml(item.evidence);
   if (evHtml) details += `<dt>Evidence</dt><dd>${evHtml}</dd>`;
@@ -480,6 +484,12 @@ function buildDetails(item) {
   return details;
 }
 
+function scopeTag(item) {
+  // Schematic or board fix, visible without opening the card (issue #41).
+  return ["Schematic", "Board"].includes(item.scope)
+    ? `<span class="scope-tag scope-${item.scope}">${item.scope}</span>` : "";
+}
+
 function buildIssueCard(issue, key, status) {
   const details = buildDetails(issue);
   const hasDetails = details.length > 0;
@@ -487,6 +497,7 @@ function buildIssueCard(issue, key, status) {
     <span class="badge ${issue.severity}">${esc(issue.severity || "")}</span>
     <span class="rule-id">${esc(ruleIdStr(issue.rule_id))}</span>
     <span class="domain-tag">${esc(issue.domain || "")}</span>
+    ${scopeTag(issue)}
     <div class="actions">
       <button data-status="Open" class="${status === 'Open' ? 'active-Open' : ''}">Open</button>
       <button data-status="Accept" class="${status === 'Accept' ? 'active-Accept' : ''}">Accept</button>

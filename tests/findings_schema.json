@@ -80,6 +80,11 @@
           "type": "string",
           "description": "Design domain (Power, HighSpeed, Analog, EMC, Thermal, DFM, etc.)."
         },
+        "scope": {
+          "type": "string",
+          "enum": ["Schematic", "Board"],
+          "description": "Where the designer fixes it (issue #41): 'Schematic' (circuit, values, connections, parts) or 'Board' (placement, routing, copper, silk, fabrication). Set on every issue; the report shows it at the top of the card."
+        },
         "component_id": {
           "type": "array",
           "items": { "type": "string" },

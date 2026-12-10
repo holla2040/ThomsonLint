@@ -695,7 +695,7 @@ def test_leave_design_document(capsys):
 
 
 # ---------------------------------------------------------------------------
-# Report: ThomsonLint branch/commit (issue #40)
+# Report: ThomsonLint branch/commit (issue #40), per-issue scope (issue #41)
 # ---------------------------------------------------------------------------
 
 def test_git_source_and_stamp(tmp_path):
@@ -750,3 +750,30 @@ console.log(JSON.stringify(out));
     assert got[0] == "ThomsonLint: branch board-export-vias-pours, commit d14c879"
     assert got[1] == "ThomsonLint: detached HEAD, commit d14c879"
     assert got[2:] == ["", "", ""]
+
+
+def test_issue_card_shows_scope(tmp_path):
+    src = gen_report.HTML_TEMPLATE
+    fn = src[src.index("function scopeTag"):src.index("function buildIssueCard")]
+    got = _run_js(tmp_path, fn + """
+console.log(JSON.stringify([{scope: "Schematic"}, {scope: "Board"}, {}, {scope: "<x>"}].map(scopeTag)));
+""")
+    assert got == ['<span class="scope-tag scope-Schematic">Schematic</span>',
+                   '<span class="scope-tag scope-Board">Board</span>', "", ""]
+    assert "<dt>Scope</dt>" in src and "${scopeTag(issue)}" in src
+
+
+def test_scope_is_in_the_schema_and_required_by_the_validator(tmp_path):
+    import jsonschema
+    import validate_findings
+    schema = json.loads((REPO / "tests" / "findings_schema.json").read_text(encoding="utf-8"))
+    doc = json.loads((REPO / "tests" / "sample_findings.json").read_text(encoding="utf-8"))
+    jsonschema.validate(doc, schema)
+    doc["issues"][0]["scope"] = "Layout"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(doc, schema)
+    del doc["issues"][0]["scope"]
+    jsonschema.validate(doc, schema)                 # optional for older files...
+    errors = []
+    validate_findings.check_field_completeness(doc, errors, [])
+    assert errors == ["issues[0] (DFM_LIB_002): missing scope ('Schematic' or 'Board', issue #41)."]

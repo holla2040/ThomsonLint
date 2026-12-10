@@ -239,7 +239,7 @@ The deliverable of this review is the findings JSON and the HTML report — NOT 
 
 The findings JSON has three peer arrays. Use them deliberately:
 
-*   **`issues[]`** — Problems requiring designer triage. Rule violation, missing protection, marginal rating, layout concern. Severity required.
+*   **`issues[]`** — Problems requiring designer triage. Rule violation, missing protection, marginal rating, layout concern. Severity required, and `scope`: `"Schematic"` when the fix is in the circuit (values, connections, part choice, symbols) or `"Board"` when it is in the layout (placement, routing, copper, vias, silk, fabrication). Pick where the designer makes the change; if a finding needs both, choose the one that fixes the root cause and say what the other side needs in `recommended_actions`. The report shows the scope at the top of each issue card. In a schematic-only review every issue is `"Schematic"`; in a board-only review, `"Board"`.
 
 *   **`verified_checks[]`** — Analyses you performed where the result was OK. **Do not omit these because they aren't problems.** When you read a datasheet to confirm a rating, pin function, or recommended layout and the result is "fine" — write it as a `verified_checks` entry. The verification itself is a deliverable; the designer needs to see what was actually checked, not just what failed. Examples that belong here: "L2 saturation margin ≥1.6×", "MT3608 thermal ΔT 25 °C at 25 °C ambient", "FB divider math: Vout = 9.03 V".
 
@@ -275,7 +275,7 @@ Every row must set `source`. The validator (see closing step) cross-references `
     }
     ```
 
-    Each entry uses the same shape. Required per entry: `domain`, `summary`. Issues additionally require `severity`, `description`, and `recommended_actions`. Use `evidence[]` for typed rows. See `tests/sample_findings.json` for a worked example.
+    Each entry uses the same shape. Required per entry: `domain`, `summary`. Issues additionally require `severity`, `scope` (`"Schematic"` or `"Board"`), `description`, and `recommended_actions`. Use `evidence[]` for typed rows. See `tests/sample_findings.json` for a worked example.
 
     b.  **Save** the JSON in the export folder as `exports/<design>/<project_name>-findings.json` (replace spaces with underscores in the filename; use the export folder name as `project_name`).
 

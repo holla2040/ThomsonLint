@@ -174,6 +174,8 @@ def check_field_completeness(findings, hard_errors, warnings):
         ctx = f"issues[{i}] ({issue.get('rule_id', '?')})"
         if not issue.get("severity"):
             hard_errors.append(f"{ctx}: missing severity.")
+        if not issue.get("scope"):
+            hard_errors.append(f"{ctx}: missing scope ('Schematic' or 'Board', issue #41).")
         if not (issue.get("description") or "").strip():
             hard_errors.append(f"{ctx}: missing description.")
         if not (issue.get("recommended_actions") or []):
