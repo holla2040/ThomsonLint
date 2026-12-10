@@ -163,7 +163,7 @@ const DESIGN_INFO = {{DESIGN_INFO}};
 const REPORT_DIR = {{REPORT_DIR}};
 
 // The history/<stamp> folder name for a report in a run's history copy,
-// null for the live report in the design folder.
+// null for the live report in the export folder.
 const RUN_STAMP = {{RUN_STAMP}};
 
 const SEVERITY_ORDER = ["Critical", "Major", "Minor", "Advisory", "Informational"];
@@ -414,7 +414,7 @@ function imageHrefFromSource(s) {
   // need their leading "exports/" segment stripped to resolve correctly
   // against the report's own location.
   if (href.indexOf("exports/") === 0) {
-    // ...and a design folder ("exports/<design>/foo.png") resolves the same
+    // ...and an export folder ("exports/<design>/foo.png") resolves the same
     // way, since the report is written into that folder.
     const parts = href.substring("exports/".length).split("/");
     if (parts.length > 1 && parts[0] !== "preview" && parts[0] !== "history") parts.shift();
@@ -716,7 +716,7 @@ def main():
     print(f"Report generated: {_shown(out_path)}")
 
     # The run is complete: copy it, findings and report included, to the
-    # design folder's history/<stamp>/ (issue #24). Not for a report written
+    # export folder's history/<stamp>/ (issue #24). Not for a report written
     # elsewhere (--output) or one regenerated inside history/.
     folder = Path(args.findings_json).resolve().parent
     if Path(out_path).resolve().parent == folder and folder.parent.name != "history":

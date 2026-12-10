@@ -28,7 +28,7 @@ def validate_json(json_file_path, schema_file_path):
         return False
 
 def find_findings_files():
-    """Find *-findings.json in exports/ and each design folder exports/<design>/.
+    """Find *-findings.json in exports/ and each export folder exports/<design>/.
 
     history/ (earlier runs) sits one level deeper and is not searched.
     """

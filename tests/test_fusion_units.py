@@ -89,7 +89,7 @@ def test_wire_on_its_own_pad_is_not_trace():
     assert math.isclose(fx.on_pad_fraction((-3, 0), (3, 0), [circ]), 1 / 3)
 
 
-def test_copper_weights_from_the_design_folder(tmp_path):
+def test_copper_weights_from_the_export_folder(tmp_path):
     stack = {"copper_stack": [
         {"index": 0, "position": "top", "layer_number": 1, "layer_name": "Top"},
         {"index": 1, "position": "bottom", "layer_number": 304, "layer_name": "Bottom"}]}

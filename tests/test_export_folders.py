@@ -1,4 +1,4 @@
-"""Per-design folders, run history (#24), date keys (#25), previews, document version info and the
+"""Per-design export folders, run history (#24), date keys (#25), previews, document version info and the
 multi-sheet latch fix (PR #16 / issues #17-#20 feedback).
 
 Nothing here talks to Fusion: the bridge is faked.
@@ -26,7 +26,7 @@ import run_review  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Design folder name
+# Export folder name
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name, key", [
@@ -46,7 +46,7 @@ def test_design_key(name, key):
 
 # ---------------------------------------------------------------------------
 # History (#24): the folder is the latest run; history/<stamp>/ a copy of every
-# run, except the datasheet PDFs, which stay only in the design folder
+# run, except the datasheet PDFs, which stay only in the export folder
 # ---------------------------------------------------------------------------
 
 def _touch(p: Path, text="x"):
@@ -83,7 +83,7 @@ def test_snapshot_copies_the_whole_run_and_leaves_the_folder_as_is(tmp_path):
     assert dest == out / "history" / "20261130-214700"
     for n in RUN_FILES + ["comet-review.html"]:
         assert (dest / n).is_file(), n
-    assert not list(dest.rglob("*.pdf"))            # one copy, in the design folder
+    assert not list(dest.rglob("*.pdf"))            # one copy, in the export folder
     assert (dest / "preview" / "comet_sch-img-sch-p1.png").is_file()
     after = sorted(p.relative_to(out) for p in out.rglob("*") if "history" not in p.parts)
     assert after == before                          # copied, not moved
@@ -296,7 +296,7 @@ def test_drc_export_uses_export_date():
 # Previews
 # ---------------------------------------------------------------------------
 
-def test_previews_are_small_copies_inside_the_design_folder(tmp_path):
+def test_previews_are_small_copies_inside_the_export_folder(tmp_path):
     Image = pytest.importorskip("PIL.Image")
     src = tmp_path / "comet_sch-img-sch-p1.png"
     Image.new("RGB", (6000, 3000), "white").save(src)
@@ -511,7 +511,7 @@ def test_schematic_only_design_gets_no_board_created():
 
 
 # ---------------------------------------------------------------------------
-# Validator: only the design folder itself counts, not history/ or preview/
+# Validator: only the export folder itself counts, not history/ or preview/
 # ---------------------------------------------------------------------------
 
 def test_validator_ignores_history_and_preview(tmp_path):
@@ -616,7 +616,7 @@ def test_report_in_flat_folder_only_counts_its_own_exports(tmp_path):
 # run_review.py: finding the design
 # ---------------------------------------------------------------------------
 
-def test_run_review_finds_design_folder_and_mismatched_board_name(tmp_path, monkeypatch):
+def test_run_review_finds_export_folder_and_mismatched_board_name(tmp_path, monkeypatch):
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
     ex = tmp_path / "exports"
     _touch(ex / "comet" / "comet_sch-thomson-export-sch.json")
@@ -644,11 +644,11 @@ def test_run_review_rejects_ambiguity_and_keeps_flat_layout(tmp_path, monkeypatc
     assert run_review.detect_project(flat, None)[0] == "demo"
 
 
-def test_prompt_names_the_design_folder():
+def test_prompt_names_the_export_folder():
     p = run_review.build_prompt("comet", "2026-11-30",
                                 "exports/comet/comet_sch-thomson-export-sch.json",
                                 "exports/comet/comet_brd-thomson-export-brd.json")
-    assert "design folder is exports/comet/" in p
+    assert "export folder is exports/comet/" in p
     assert "nowhere outside the repository" in p
 
 

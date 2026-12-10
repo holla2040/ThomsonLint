@@ -28,10 +28,10 @@ What it does, in order:
 2. Regenerates review_instructions.txt (tools/gen_context.py)
 3. ``claude --print`` with --allowedTools, --model, --output-format json,
    --json-schema <tests/findings_schema.json>, --no-session-persistence and
-   --max-budget-usd; the envelope is saved to <design folder>/.claude.output
+   --max-budget-usd; the envelope is saved to <export folder>/.claude.output
 4. Prints Claude's closing message (never the findings JSON or the raw
    envelope, issue #33) and the cost; if Claude wrote no findings file, writes
-   the envelope's ``structured_output`` to <design folder>/<project>-findings.json
+   the envelope's ``structured_output`` to <export folder>/<project>-findings.json
 5. validate_json.py --only <this design's findings>, then tools/gen_report.py
 
 Example with overrides (PowerShell):
@@ -80,7 +80,7 @@ def _board_for(sch: Path) -> Path:
 
 def detect_project(exports: Path, project: str | None) -> tuple[str, Path, Path | None]:
     """(project, sch, brd). Each design has its own folder exports/<design>/;
-    a legacy flat exports/ still works. The argument names the design folder
+    a legacy flat exports/ still works. The argument names the export folder
     or the file prefix; without it there must be exactly one design.
     ``brd`` is None for a schematic-only design."""
     def folder_sch(folder: Path) -> list[Path]:
@@ -133,7 +133,7 @@ def capture_from_fusion(project: str | None, scope: str = "full") -> tuple[str, 
         raise PipelineError("The Fusion capture failed (see above); nothing was reviewed.")
     folder = getattr(args, "_resolved_out", None)
     if folder is None:
-        raise PipelineError("The Fusion capture wrote no design folder; nothing was reviewed.")
+        raise PipelineError("The Fusion capture wrote no export folder; nothing was reviewed.")
     folder = Path(folder)
     if project and project != folder.name:
         raise PipelineError(
@@ -182,10 +182,10 @@ def build_prompt(project: str, review_date: str, sch: str | None = None,
              "Step 0 (Live Fusion Capture) and do not try to reach Fusion. "
              if captured else
              "Skip Step 0 (Live Fusion Capture): review the exports already in the "
-             "design folder and do not try to reach Fusion. ")
+             "export folder and do not try to reach Fusion. ")
     return (
         "Follow the instructions in review_instructions.txt exactly. "
-        f"The design folder is {folder}/: write every working file there and "
+        f"The export folder is {folder}/: write every working file there and "
         "nowhere outside the repository. "
         + step0 + inputs + scope_text +
         "Output a JSON object matching tests/findings_schema.json. "

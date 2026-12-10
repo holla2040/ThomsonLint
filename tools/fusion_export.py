@@ -1188,7 +1188,7 @@ class Exporter:
                                  "material are not exposed by the Fusion API "
                                  "(nor to ULPs: they live in the design rules). "
                                  "Copper weight can be given in copper.json in "
-                                 "the design folder; see copper_weight_source."),
+                                 "the export folder; see copper_weight_source."),
         }
         return brd, stack
 
@@ -1359,7 +1359,7 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
         cleared = clear_generated(out, key, args.archive_kinds)
         if kept and cleared:
             print(f"previous run kept in {_repo_rel(Path(kept).resolve()) or kept}; cleared {len(cleared)} of its "
-                  "file(s) from the design folder")
+                  "file(s) from the export folder")
         args._resolved_out = out
         args._key = key
         args._written = []
@@ -1409,7 +1409,7 @@ def apply_copper_weights(stack: dict, folder: Path) -> None:
     """Give each copper_stack entry a ``copper_oz`` (issue #36).
 
     Fusion's API does not expose layer copper thickness, so it comes from a
-    file the designer writes in the design folder, ``copper.json``:
+    file the designer writes in the export folder, ``copper.json``:
     ``{"default_oz": 1, "layers": {"Bottom": 2}}`` (layers by name or number).
     Without it ``copper_oz`` is null and ``copper_weight_source`` says why.
     """
@@ -1430,9 +1430,9 @@ def apply_copper_weights(stack: dict, folder: Path) -> None:
                             layers_cfg.get(str(entry["layer_number"]), default))
         entry["copper_oz"] = oz if isinstance(oz, (int, float)) else None
     stack["copper_weight_source"] = (
-        f"{COPPER_FILE} in the design folder (designer-supplied)" if cfg is not None
+        f"{COPPER_FILE} in the export folder (designer-supplied)" if cfg is not None
         else f"unknown: the Fusion API does not expose layer copper thickness; "
-             f"write {COPPER_FILE} in the design folder, e.g. "
+             f"write {COPPER_FILE} in the export folder, e.g. "
              '{"default_oz": 1, "layers": {"Bottom": 2}}')
 
 
@@ -1539,7 +1539,7 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="directory for JSON files and copied images "
                         "(default: exports/<design>/)")
     p.add_argument("--design", default=None,
-                   help="design folder name under exports/ (default: derived "
+                   help="export folder name under exports/ (default: derived "
                         "from the design's name, minus a trailing sch/brd)")
     p.add_argument("--share", default=os.environ.get("THOMSONLINT_FUSION_SHARE",
                                                      DEFAULT_SHARE),
@@ -1564,7 +1564,7 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def run(args: argparse.Namespace) -> int:
     """Run a capture from ``build_args``. On success ``args._resolved_out`` is
-    the design folder it wrote (``run_review.py`` reviews that folder)."""
+    the export folder it wrote (``run_review.py`` reviews that folder)."""
     exp = Exporter(FusionBridge(host=args.fusion_host))
     try:
         exp.leave_design_document()

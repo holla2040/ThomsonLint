@@ -111,7 +111,7 @@ The guaranteed post-`RUN` latch disappears with the `RUN`s themselves, and
 | `all_layers[]` | `electronics.Layer` (`number`, `name`, `used`, `visible`) + the `IsCopperLayer` port | verified (with the `used` caveat above) |
 | `copper_stack[]` physical order | same `CopperRank` logic, client-side | port |
 | `board_description` | `electronics.Board.description` | field verified (empty on test design) |
-| per-layer thickness / material | not exposed — **same gap the ULP has** (.dru not reachable); no regression. Re-checked 2026-12-09 on 2707.1.23 Insider: no electronics_read entity and no `adsk.electron` member carries copper thickness or design rules (issue #36). Copper weight now comes from a designer-written `copper.json` in the design folder → `copper_stack[].copper_oz` + `copper_weight_source` | parity; Autodesk API request |
+| per-layer thickness / material | not exposed — **same gap the ULP has** (.dru not reachable); no regression. Re-checked 2026-12-09 on 2707.1.23 Insider: no electronics_read entity and no `adsk.electron` member carries copper thickness or design rules (issue #36). Copper weight now comes from a designer-written `copper.json` in the export folder → `copper_stack[].copper_oz` + `copper_weight_source` | parity; Autodesk API request |
 
 ### DRC results (`-thomson-export-drc.json`) — new, no ULP counterpart
 
