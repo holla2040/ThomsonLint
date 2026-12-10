@@ -14,6 +14,11 @@
       "description": "Date the review was performed (YYYY-MM-DD).",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
     },
+    "review_scope": {
+      "type": "string",
+      "enum": ["full", "schematic", "board"],
+      "description": "What the review covered (issue #30): 'full' (default when absent), 'schematic' (schematic findings only, e.g. while the board is unrouted), or 'board' (layout findings only; the schematic is read for context). tools/validate_findings.py does not require out-of-scope inputs to be cited."
+    },
     "export_date": {
       "type": "string",
       "description": "When the findings were written, in the same key and format as every capture export (local time, e.g. '11/30/2026 9:47 PM'). tools/gen_report.py fills it in if it is missing.",

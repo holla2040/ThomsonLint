@@ -524,6 +524,39 @@ def test_validator_ignores_history_and_preview(tmp_path):
     assert names == ["d_sch-thomson-export-sch.json"]
 
 
+def test_validator_partial_review_scope(tmp_path):
+    """#30: a partial review need not cite the inputs outside its scope."""
+    import validate_findings as vf
+    d = tmp_path / "exports" / "d"
+    files = ["d_sch-thomson-export-sch.json", "d_sch-img-sch-p1.png",
+             "d_brd-thomson-export-brd.json", "d_brd-thomson-export-stack.json",
+             "d_brd-thomson-export-drc.json", "d_brd-img-cu-L1-Top.png",
+             "d_brd-img-silk-top.png", "Part - X - C1.pdf"]
+    for f in files:
+        _touch(d / f)
+
+    def run(scope, cited):
+        doc = {"project_name": "d", "issues": [],
+               "verified_checks": [{"domain": "x", "summary": "y",
+                                    "evidence": [{"note": "n", "source": c} for c in cited]}]}
+        if scope:
+            doc["review_scope"] = scope
+        errors, warnings = [], []
+        vf.check_input_coverage(doc, d, errors, warnings)
+        return errors, warnings
+
+    sch_inputs = ["d_sch-thomson-export-sch.json", "d_sch-img-sch-p1.png", "Part - X - C1.pdf"]
+    errors, warnings = run("schematic", sch_inputs)
+    assert not errors and "outside this schematic review" in warnings[0]
+    assert run(None, sch_inputs)[0]            # a full review must cite the board
+    brd_inputs = ["d_sch-thomson-export-sch.json", "d_brd-thomson-export-brd.json",
+                  "d_brd-thomson-export-stack.json", "d_brd-thomson-export-drc.json",
+                  "d_brd-img-cu-L1-Top.png", "d_brd-img-silk-top.png"]
+    assert not run("board", brd_inputs)[0]
+    # a board review still has to cite the schematic export
+    assert run("board", brd_inputs[1:])[0]
+
+
 # ---------------------------------------------------------------------------
 # Report: design version header, fingerprint, folder-relative output
 # ---------------------------------------------------------------------------

@@ -19,6 +19,18 @@ Every design has its own folder, `exports/<design>/`, created by `tools/fusion_e
 
 ---
 
+## Review scope
+
+A review is **full** unless the user asked for part of it (issue #30) — `/design-review sch` or `/design-review brd`, `tools/run_review.py --scope sch|brd`, or the same in words:
+
+- **Full** (default): schematic and board, as described throughout this document.
+- **Schematic** (`sch`, e.g. while the board is unrouted or out of date): capture with `python tools/fusion_export.py all --no-board` (Step 0), so no board exports or board renders are written and the previous run's are archived and cleared. Review the schematic only: circuit, values and ratings against datasheets, protection, power tree, ERC-type issues, schematic-level DFM (missing values, MPNs, footprint mismatches). Report no layout findings.
+- **Board** (`brd`): capture everything as usual. Report **layout findings only**: placement, routing and trace widths, return paths and pours, decoupling distance, stackup, thermal layout, mechanical, board-level DFM and DFT. Read the schematic export for context (what each net and part is for, currents, which datasheet layout rules apply), but do not report schematic-design findings. Cite the schematic export where you used it; you need not cite the schematic renders, and cite only the datasheets your layout findings rely on.
+
+Set `review_scope` in the findings JSON to `"full"`, `"schematic"` or `"board"`. `tools/validate_findings.py` then does not require the inputs outside that scope to be cited, and the report header says it is a partial review. If a board review is asked for and the design has no board, stop and say so: there is nothing to review.
+
+---
+
 ## Running unattended
 
 Users start a review and walk away. Every question you ask stops the run until they come back, so **take the default and say in one line what you chose** whenever one of these comes up:
@@ -46,6 +58,8 @@ Prerequisite: the Fusion-side setup in README "Reading from Fusion Electronics" 
     ```bash
     python tools/fusion_export.py all
     ```
+
+    For a **schematic** review (see "Review scope"), add `--no-board`.
 
     Output goes to the design folder `exports/<design>/` (UTF-8 JSON); the previous run is kept in its `history/` and its generated files are cleared first, and reviewer-sized copies of the renders are written to its `preview/` (needs Pillow, from `requirements.txt`). PNGs render on the Fusion side under the share (default `C:/Users/Public/thomsonlint/exports/` on Windows, `~/.thomsonlint/exports/` on macOS) and are copied into the design folder automatically. Each export records the document's version, save time, who saved it and whether it had unsaved changes — before and after the capture — plus the version and save time of the Electronics Design that holds it, and the report header shows them. **If the tool warns that a document "had no unsaved changes before the capture and has some now", tell the user** (they should not save without checking). The tool switches editors itself (schematic pass, then board pass) and leaves the session on the schematic tab. Useful options: `--skip-images` (JSON only), `--sch-dpi` / `--brd-dpi` (defaults 300 / 1200 — board PNGs at 1200 DPI can exceed 150 MB on large boards; drop to `--brd-dpi 600` if size is a concern), `--out` (write somewhere other than the design folder), `--design` (override the folder name), `--share`.
 3.  **If it prints "Press Escape once in the Fusion window; waiting..."**, relay that to the user and wait — the tool polls and continues by itself once the keypress lands. This is the known invisible-dialog latch; the tool avoids the dispatch pattern that arms it (a no-op `EDIT` — multi-sheet captures hop to the board first so every sheet switch is real), so captures normally need **zero** Escapes, single- or multi-sheet.
@@ -250,6 +264,7 @@ Every row must set `source`. The validator (see closing step) cross-references `
     {
       "project_name": "<filename-safe project name>",
       "review_date": "<YYYY-MM-DD>",
+      "review_scope": "full|schematic|board",
       "export_date": "<M/D/YYYY h:mm AM|PM, local time; optional — gen_report.py fills it in>",
       "source_documents": [
         { "path": "exports/<design>/<file>", "kind": "datasheet|schematic_export|board_export|stackup|image|other", "label": "<short label>" }

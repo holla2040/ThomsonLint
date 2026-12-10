@@ -6,6 +6,8 @@ Usage:
     python tools/run_review.py MySpecialProject   # same, and check Fusion has that design open
     python tools/run_review.py --no-capture [MySpecialProject]
                                                   # review existing exports, no Fusion
+    python tools/run_review.py --scope sch        # schematic findings only (no board capture)
+    python tools/run_review.py --scope brd        # layout findings only
 
 Environment:
     THOMSONLINT_MODEL       Claude model to use (default: claude-opus-4-7)
@@ -110,7 +112,10 @@ def detect_project(exports: Path, project: str | None) -> tuple[str, Path, Path 
     return name, sch, (brd if brd.is_file() else None)
 
 
-def capture_from_fusion(project: str | None) -> tuple[str, Path, Path | None]:
+SCOPES = {"full": "full", "sch": "schematic", "brd": "board"}
+
+
+def capture_from_fusion(project: str | None, scope: str = "full") -> tuple[str, Path, Path | None]:
     """Ping Fusion, capture the design open there, return detect_project's
     tuple for the folder the capture wrote. Raises PipelineError, before any
     money is spent, if Fusion does not answer or the capture fails."""
@@ -123,7 +128,7 @@ def capture_from_fusion(project: str | None) -> tuple[str, Path, Path | None]:
             "Fusion is running with the 'Fusion MCP Server' enabled and the design "
             "open, or use --no-capture (THOMSONLINT_NO_CAPTURE=1) to review the "
             "exports already in exports/.")
-    args = fusion_export.build_args(["all"])
+    args = fusion_export.build_args(["all", "--no-board"] if scope == "sch" else ["all"])
     if fusion_export.run(args) != 0:
         raise PipelineError("The Fusion capture failed (see above); nothing was reviewed.")
     folder = getattr(args, "_resolved_out", None)
@@ -154,14 +159,25 @@ def find_claude() -> str:
 
 
 def build_prompt(project: str, review_date: str, sch: str | None = None,
-                 brd: str | None = None, captured: bool = False) -> str:
+                 brd: str | None = None, captured: bool = False,
+                 scope: str = "full") -> str:
     if sch is None:   # legacy flat exports/
         sch = f"exports/{project}-thomson-export-sch.json"
         brd = brd or f"exports/{project}-thomson-export-brd.json"
     folder = sch.rsplit("/", 1)[0] if "/" in sch else "exports"
+    if scope == "sch":
+        brd = None
     inputs = f"Read and analyse {sch} and {brd}. " if brd else (
-        f"Read and analyse {sch}; the design has no board, so review the "
-        "schematic only. ")
+        f"Read and analyse {sch}; review the schematic only"
+        + (" (a schematic-only review was asked for). " if scope == "sch"
+           else ", because the design has no board. "))
+    scope_text = {
+        "sch": "Review scope: schematic (see 'Review scope' in the instructions); "
+               "set review_scope to 'schematic'. ",
+        "brd": "Review scope: board (see 'Review scope' in the instructions): "
+               "report layout findings only, reading the schematic for context; "
+               "set review_scope to 'board'. ",
+    }.get(scope, "")
     step0 = ("The exports were captured from Fusion just before this run: skip "
              "Step 0 (Live Fusion Capture) and do not try to reach Fusion. "
              if captured else
@@ -171,7 +187,7 @@ def build_prompt(project: str, review_date: str, sch: str | None = None,
         "Follow the instructions in review_instructions.txt exactly. "
         f"The design folder is {folder}/: write every working file there and "
         "nowhere outside the repository. "
-        + step0 + inputs +
+        + step0 + inputs + scope_text +
         "Output a JSON object matching tests/findings_schema.json. "
         f"Set project_name to '{project}' and review_date to '{review_date}'."
     )
@@ -257,6 +273,9 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     p.add_argument("project", nargs="?", default=None,
                    help="design name (default: the design open in Fusion; with "
                         "--no-capture, the one design under exports/)")
+    p.add_argument("--scope", choices=["full", "sch", "brd"], default="full",
+                   help="sch: schematic findings only, no board capture; brd: "
+                        "layout findings only (issue #30). Default: full")
     p.add_argument("--no-capture", action="store_true",
                    help="don't capture from Fusion; review the existing exports "
                         "(also THOMSONLINT_NO_CAPTURE=1)")
@@ -284,9 +303,13 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
                   flush=True)
         else:
             print("[1/6] Capturing the design open in Fusion...", flush=True)
-            project, sch, brd = capture_from_fusion(args.project)
+            project, sch, brd = capture_from_fusion(args.project, args.scope)
         folder = sch.parent
-        if brd is None:
+        if brd is None and args.scope == "brd":
+            raise PipelineError(
+                f"--scope brd, but there is no board export in {_rel(folder)}/ "
+                "(does the design have a board?); nothing was reviewed.")
+        if brd is None and args.scope != "sch":
             print(f"      No board export in {_rel(folder)}/: schematic-only review")
 
         # -- 2. Regenerate review instructions ----------------------------
@@ -297,6 +320,7 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         findings = folder / f"{project}-findings.json"
         report = folder / f"{project}-review.html"
         print(f"[3/6] Project : {project}")
+        print(f"      Scope   : {SCOPES[args.scope]}")
         print(f"      Date    : {review_date}")
         print(f"      Model   : {model}")
         print(f"      Budget  : ${budget}")
@@ -307,7 +331,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         cmd = build_claude_cmd(claude, build_prompt(project, review_date,
                                                     _rel(sch),
                                                     _rel(brd) if brd else None,
-                                                    captured=not no_capture),
+                                                    captured=not no_capture,
+                                                    scope=args.scope),
                                model, budget, schema_text)
         envelope_path = folder / ".claude.output"
         with open(envelope_path, "wb") as out:

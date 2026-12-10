@@ -1490,6 +1490,17 @@ def cmd_images(exp: Exporter, args) -> None:
 
 def cmd_all(exp: Exporter, args) -> None:
     cmd_sch(exp, args)
+    if getattr(args, "no_board", False):
+        # Schematic-only review (issue #30): no board pass, no board images.
+        # The previous run's board files were archived and cleared like any
+        # others, so a stale board can't be mistaken for this run's.
+        out = _out_dir(exp, args, board_side=False)
+        if not args.skip_images:
+            exp.ensure_schematic()
+            _copy_images(exp.images_schematic(_image_prefix(exp, args, False),
+                                              args.sch_dpi), out)
+        print("board pass skipped (--no-board)")
+        return
     out = _out_dir(exp, args, board_side=False)
     if not args.skip_images:
         exp.ensure_schematic()
@@ -1538,6 +1549,9 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--brd-dpi", type=int, default=1200)
     p.add_argument("--skip-images", action="store_true",
                    help="'all' verb: JSON only")
+    p.add_argument("--no-board", action="store_true",
+                   help="'all' verb: schematic only, for a schematic review "
+                        "(the previous board files are archived and cleared)")
     p.add_argument("verb", choices=["sch", "brd", "images", "all"])
     args = p.parse_args(argv)
     args.exports_root = str(repo / "exports")

@@ -97,8 +97,27 @@ def list_design_inputs(findings_dir: Path):
     return inputs
 
 
+BOARD_ONLY_INPUTS = ("-thomson-export-brd.json", "-thomson-export-stack.json",
+                     "-thomson-export-drc.json")
+BOARD_IMAGE_MARKERS = ("-img-cu-", "-img-silk-")
+
+
+def out_of_scope(path: Path, scope: str) -> bool:
+    """Inputs a partial review (issue #30) need not cite. A schematic review
+    skips the board's exports and renders; a board review reads the schematic
+    export for context but need not cite the schematic renders or every
+    datasheet (only those its layout findings rely on)."""
+    name = path.name.lower()
+    if scope == "schematic":
+        return name.endswith(BOARD_ONLY_INPUTS) or any(m in name for m in BOARD_IMAGE_MARKERS)
+    if scope == "board":
+        return "-img-sch-" in name or name.endswith(".pdf")
+    return False
+
+
 def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
-    """Every PDF / sch / brd export in findings_dir must be cited."""
+    """Every PDF / sch / brd export in findings_dir must be cited, except, in a
+    partial review, the inputs outside its ``review_scope``."""
     inputs = list_design_inputs(findings_dir)
     if not inputs:
         warnings.append(f"No design inputs (PDF / sch+brd+stack JSON / layer images) found in {findings_dir} — nothing to cross-reference.")
@@ -115,6 +134,13 @@ def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
         else:
             uncited.append(path)
 
+    scope = findings.get("review_scope") or "full"
+    skipped = [p for p in uncited if out_of_scope(p, scope)]
+    uncited = [p for p in uncited if p not in skipped]
+    if skipped:
+        warnings.append(
+            f"{len(skipped)} input(s) outside this {scope} review's scope, not cited "
+            "(allowed): " + ", ".join(p.name for p in skipped))
     if uncited:
         hard_errors.append(
             f"{len(uncited)} design input(s) present but not cited in any evidence.source: "
@@ -228,6 +254,7 @@ def main(argv=None):
 
     counts = {s: len(findings.get(s, []) or []) for s in ("issues", "verified_checks", "cross_checks")}
     print(f"Findings: {counts['issues']} issues, {counts['verified_checks']} verified_checks, {counts['cross_checks']} cross_checks")
+    print(f"Scope: {findings.get('review_scope') or 'full'}")
 
     print(f"\nDesign-input citation:")
     print(f"  cited:   {len(cited_inputs)} file(s)")

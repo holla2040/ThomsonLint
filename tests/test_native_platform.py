@@ -428,3 +428,47 @@ def test_run_review_no_capture_env(tmp_path, monkeypatch, capsys):
     rc, calls = _run_pipeline(tmp_path, monkeypatch, {"result": "x"}, rc=7)
     assert rc == 7 and calls
     assert "Skip Step 0" in calls[0][2]
+
+
+# ---------------------------------------------------------------------------
+# run_review.py --scope (issue #30)
+# ---------------------------------------------------------------------------
+
+def test_run_review_scope_sch_skips_the_board_capture(tmp_path, monkeypatch):
+    _copy_repo_subset(tmp_path)
+    seen = _fake_capture(monkeypatch, tmp_path)
+    import fusion_export
+    orig = fusion_export.build_args
+    got = {}
+    monkeypatch.setattr(fusion_export, "build_args",
+                        lambda argv: got.setdefault("argv", argv) and orig(argv))
+    monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
+    run_review.capture_from_fusion(None, "sch")
+    assert got["argv"] == ["all", "--no-board"] and seen["verb"] == "all"
+    assert orig(["all", "--no-board"]).no_board is True
+
+
+def test_run_review_scope_prompts():
+    sch = "exports/p/p-thomson-export-sch.json"
+    brd = "exports/p/p-thomson-export-brd.json"
+    p = run_review.build_prompt("p", "2026-12-09", sch, brd, captured=True, scope="sch")
+    assert brd not in p and "review_scope to 'schematic'" in p
+    p = run_review.build_prompt("p", "2026-12-09", sch, brd, captured=True, scope="brd")
+    assert brd in p and "layout findings only" in p and "review_scope to 'board'" in p
+    assert "review_scope" not in run_review.build_prompt("p", "2026-12-09", sch, brd)
+
+
+def test_run_review_scope_brd_needs_a_board(tmp_path, monkeypatch, capsys):
+    _copy_repo_subset(tmp_path)
+    (tmp_path / "exports" / "demo-thomson-export-sch.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(run_review, "find_claude", lambda: "claude-fake")
+    calls = []
+    cwd = os.getcwd()
+    try:
+        rc = run_review.main(["--no-capture", "--scope", "brd"],
+                             runner=lambda *a, **k: calls.append(a))
+    finally:
+        os.chdir(cwd)
+    assert rc == 1 and not calls
+    assert "--scope brd, but there is no board export" in capsys.readouterr().out

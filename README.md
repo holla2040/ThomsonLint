@@ -284,6 +284,8 @@ You can get the design data into `exports/` two ways:
 
 **Live capture (preferred).** If the design is open in Fusion Electronics, Claude Code pulls everything itself — every schematic sheet, the board, stackup, and image renders — by reading the running Fusion session over HTTP with [fusion_export.py](./tools/fusion_export.py); no ULPs are involved. Start the review with the design open and the bridge configured (see [Reading from Fusion Electronics](#reading-from-fusion-electronics) above), and the reviewer follows [Step 0 — Live Fusion Capture](./docs/REVIEWER_INSTRUCTIONS.md#step-0--live-fusion-capture-when-the-design-is-open-in-fusion-electronics). Every review (`/design-review` and `tools/run_review.py`) captures afresh first, so it always describes the design as it is now; if Fusion does not answer, the review stops before anything is spent instead of reviewing older exports. The manual ULP export below remains available: set `THOMSONLINT_NO_CAPTURE=1` so the review uses your exports instead of capturing.
 
+**Partial review.** `/design-review sch` reviews the schematic only (the board is not captured — handy while it is unrouted or out of date); `/design-review brd` reports layout findings only, reading the schematic for context. `tools/run_review.py --scope sch|brd` does the same. The report header says when a review was partial.
+
 **Manual ULP export (fallback).** The simplest by-hand path is the wrapper ULP — one command per editor, no flags:
 
 1.  **Open your design in Fusion Electronics.**
