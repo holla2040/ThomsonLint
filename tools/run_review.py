@@ -29,10 +29,15 @@ What it does, in order:
 3. ``claude --print`` with --allowedTools, --model, --output-format json,
    --json-schema <tests/findings_schema.json>, --no-session-persistence and
    --max-budget-usd; the envelope is saved to <export folder>/.claude.output
+   The reviewer may run ``python tools/validate_findings.py`` on its own
+   findings file and fix what it reports (issue #38); this interpreter's
+   directory is put first on its PATH so ``python`` is the one running here.
 4. Prints Claude's closing message (never the findings JSON or the raw
    envelope, issue #33) and the cost; if Claude wrote no findings file, writes
    the envelope's ``structured_output`` to <export folder>/<project>-findings.json
-5. validate_json.py --only <this design's findings>, then tools/gen_report.py
+5. Repairs evidence verdicts outside the schema's list, e.g. "ok (see minor
+   finding)" becomes verdict "ok" with the rest kept in the row's note (#38);
+   then validate_json.py --only <this design's findings>, then tools/gen_report.py
 
 Example with overrides (PowerShell):
     $env:THOMSONLINT_MODEL = "claude-sonnet-4-6"; $env:THOMSONLINT_BUDGET = "10"
@@ -56,7 +61,12 @@ import gen_context  # noqa: E402
 
 DEFAULT_MODEL = "claude-opus-4-7"
 DEFAULT_BUDGET = "3"
-ALLOWED_TOOLS = "Read,Write,WebSearch,WebFetch,Bash(curl:*),Bash(wget:*)"
+# The validator commands let the reviewer check and fix its own findings, as
+# /design-review does (issue #38). Both spellings: macOS has no ``python``
+# outside a venv.
+VALIDATOR = "tools/validate_findings.py"
+ALLOWED_TOOLS = ("Read,Write,WebSearch,WebFetch,Bash(curl:*),Bash(wget:*),"
+                 f"Bash(python {VALIDATOR}:*),Bash(python3 {VALIDATOR}:*)")
 SCH_SUFFIX = "-thomson-export-sch.json"
 
 
@@ -188,9 +198,54 @@ def build_prompt(project: str, review_date: str, sch: str | None = None,
         f"The export folder is {folder}/: write every working file there and "
         "nowhere outside the repository. "
         + step0 + inputs + scope_text +
+        f"Write the findings to {folder}/{project}-findings.json and run "
+        f"'python {VALIDATOR} {folder}/{project}-findings.json'; fix every "
+        "problem it reports and re-run it until it passes. Every evidence "
+        "verdict must be exactly one of the schema's values; put any "
+        "qualifier in the row's note. Do not run tools/gen_report.py: this "
+        "script does that after you finish. "
         "Output a JSON object matching tests/findings_schema.json. "
         f"Set project_name to '{project}' and review_date to '{review_date}'."
     )
+
+
+def _verdicts(schema_path: Path) -> list[str]:
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    return schema["definitions"]["evidenceRow"]["properties"]["verdict"]["enum"]
+
+
+def repair_verdicts(doc: dict, allowed: list[str]) -> list[str]:
+    """Bring evidence verdicts outside ``allowed`` back into it (issue #38).
+
+    A verdict that starts with an allowed value ("ok (see minor finding on
+    V_RWM)", "Marginal - tight") keeps that value; anything else becomes
+    "unverified". The original text is kept in the row's note, so nothing the
+    reviewer wrote is lost. Returns one line per repaired row.
+    """
+    import re
+    changes = []
+    if not isinstance(doc, dict):
+        return changes
+    by_len = sorted(allowed, key=len, reverse=True)
+    for section in ("issues", "verified_checks", "cross_checks"):
+        for i, entry in enumerate(doc.get(section) or []):
+            if not isinstance(entry, dict):
+                continue
+            for j, row in enumerate(entry.get("evidence") or []):
+                if not isinstance(row, dict) or "verdict" not in row:
+                    continue
+                v = row["verdict"]
+                if v in allowed:
+                    continue
+                text = str(v).strip()
+                new = next((a for a in by_len
+                            if re.match(re.escape(a) + r"(?![\w/])", text, re.I)),
+                           "unverified")
+                kept = f"verdict: {text}"
+                row["note"] = f"{row['note']} ({kept})" if row.get("note") else kept
+                row["verdict"] = new
+                changes.append(f"{section}[{i}].evidence[{j}]: {text!r} -> {new!r}")
+    return changes
 
 
 def build_claude_cmd(claude: str, prompt: str, model: str, budget: str,
@@ -335,8 +390,13 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
                                                     scope=args.scope),
                                model, budget, schema_text)
         envelope_path = folder / ".claude.output"
+        # ``python`` in the reviewer's validator calls must be this
+        # interpreter (a venv has jsonschema; the system python may not).
+        env = dict(os.environ)
+        env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent),
+                                       env.get("PATH", "")])
         with open(envelope_path, "wb") as out:
-            rc = runner(cmd, cwd=REPO_ROOT, stdout=out).returncode
+            rc = runner(cmd, cwd=REPO_ROOT, stdout=out, env=env).returncode
         if rc != 0:
             return rc
 
@@ -357,6 +417,20 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
 
     # -- 4. Validate this design's findings (not every design's, #33) ------
     print("[5/6] Validate findings report...", flush=True)
+    # Safety net for issue #38: one non-standard verdict must not cost the
+    # whole report.
+    try:
+        doc = json.loads(findings.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = None      # validate_json reports it
+    fixed = repair_verdicts(doc, _verdicts(REPO_ROOT / "tests" / "findings_schema.json"))
+    if fixed:
+        findings.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n",
+                            encoding="utf-8")
+        print(f"      Repaired {len(fixed)} evidence verdict(s) outside the "
+              "schema (original text kept in the note):")
+        for line in fixed:
+            print(f"        {line}")
     _run_step([sys.executable, "validate_json.py", "--only", _rel(findings)])
 
     # -- 5. Generate HTML report -------------------------------------------

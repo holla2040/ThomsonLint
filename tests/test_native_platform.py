@@ -289,8 +289,10 @@ def _run_pipeline(tmp_path, monkeypatch, envelope: dict, rc: int = 0,
     monkeypatch.delenv("THOMSONLINT_BUDGET", raising=False)
     calls = []
 
-    def runner(cmd, cwd, stdout):
+    def runner(cmd, cwd, stdout, env):
         calls.append(cmd)
+        # The reviewer's ``python`` is this interpreter (issue #38).
+        assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
         stdout.write(json.dumps(envelope).encode("utf-8"))
         if write_findings:
             (tmp_path / "exports" / "demo-findings.json").write_text(
@@ -338,6 +340,52 @@ def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
     assert (tmp_path / "exports" / "demo-review.html").is_file()
     assert ((tmp_path / "review_instructions.txt").read_bytes()
             == (REPO / "review_instructions.txt").read_bytes())
+
+
+def test_reviewer_may_run_the_validator():
+    # Issue #38: without these the headless reviewer can't check its findings.
+    assert "Bash(python tools/validate_findings.py:*)" in run_review.ALLOWED_TOOLS
+    assert "Bash(python3 tools/validate_findings.py:*)" in run_review.ALLOWED_TOOLS
+    p = run_review.build_prompt("comet", "2026-12-10", "exports/comet/comet" + run_review.SCH_SUFFIX)
+    assert "python tools/validate_findings.py exports/comet/comet-findings.json" in p
+    assert "Do not run tools/gen_report.py" in p
+
+
+def test_repair_verdicts():
+    allowed = ["ok", "marginal", "fail", "n/a", "unverified"]
+    doc = {"issues": [], "cross_checks": [{"evidence": [{"verdict": "OK", "source": "s"}]}],
+           "verified_checks": [{"evidence": [
+               {"verdict": "ok", "source": "s"},
+               {"verdict": "ok (see minor finding on V_RWM)", "source": "s"},
+               {"verdict": "Marginal - tight", "note": "at 85 C", "source": "s"},
+               {"verdict": "n/a: no board", "source": "s"},
+               {"verdict": "okay-ish", "source": "s"},
+               {"note": "no verdict here", "source": "s"},
+           ]}]}
+    changes = run_review.repair_verdicts(doc, allowed)
+    rows = doc["verified_checks"][0]["evidence"]
+    assert [r.get("verdict") for r in rows] == ["ok", "ok", "marginal", "n/a", "unverified", None]
+    assert rows[1]["note"] == "verdict: ok (see minor finding on V_RWM)"
+    assert rows[2]["note"] == "at 85 C (verdict: Marginal - tight)"
+    assert "verdict" not in rows[5] and rows[0] == {"verdict": "ok", "source": "s"}
+    assert doc["cross_checks"][0]["evidence"][0]["verdict"] == "ok"
+    assert len(changes) == 5
+    assert run_review.repair_verdicts(None, allowed) == []
+
+
+def test_run_review_repairs_a_bad_verdict_and_still_reports(tmp_path, monkeypatch, capsys):
+    # Issue #38: Turbo's run lost its report over this one verdict.
+    doc = _sample_findings()
+    doc["verified_checks"][0]["evidence"][0]["verdict"] = "ok (see minor finding on V_RWM)"
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"result": "x", "structured_output": doc})
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "Repaired 1 evidence verdict(s)" in out
+    assert "'ok (see minor finding on V_RWM)' -> 'ok'" in out
+    fixed = json.loads((tmp_path / "exports" / "demo-findings.json").read_text(encoding="utf-8"))
+    row = fixed["verified_checks"][0]["evidence"][0]
+    assert row["verdict"] == "ok" and "ok (see minor finding on V_RWM)" in row["note"]
+    assert (tmp_path / "exports" / "demo-review.html").is_file()
 
 
 def test_run_review_stops_on_invalid_findings(tmp_path, monkeypatch, capsys):
