@@ -177,7 +177,7 @@ A complete review writes to the design folder `exports/<design>/`:
     python tools/gen_report.py exports/<design>/<project>-findings.json
     ```
 
-    The report is written beside the findings file. Its header shows which saved version of the design was reviewed (version, save time, who saved it, and whether there were unsaved changes) plus a fingerprint of the export files. Triage status is persisted in browser localStorage. Each copy under `history/` keeps its own statuses, so opening an old run never changes the latest one; the copy of the run the latest report shows starts from that report's statuses.
+    The report is written beside the findings file. Its header shows which saved version of the design was reviewed (version, save time, who saved it, and whether there were unsaved changes) plus a fingerprint of the export files. Triage status is persisted in browser localStorage. Each copy under `history/` keeps its own statuses, so opening an old run never changes the latest one; the copy of the run the latest report shows starts from that report's statuses. To share your triage, **Export File** saves a copy of the report with its statuses built in (`<project>-review-shared-<date>.html`); whoever opens it sees your statuses, and their changes stay in their own browser. Images are linked, not embedded, so send the design folder's PNGs along if they matter.
 
 The findings JSON and HTML report sit alongside the schematic/board exports so the review trail stays with the design.
 

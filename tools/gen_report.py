@@ -140,6 +140,7 @@ header .meta { font-size: .85rem; color: #64748b; margin-top: 4px; }
     <div class="toolbar-right">
       <button class="btn-sm" id="btnReset">Reset All</button>
       <button class="btn-sm" id="btnExport">Export Summary</button>
+      <button class="btn-sm" id="btnExportFile" title="Save a copy of this report with the current Open/Accept/Ignore statuses built in, to share">Export File</button>
     </div>
   </div>
   <div id="findings"></div>
@@ -147,6 +148,10 @@ header .meta { font-size: .85rem; color: #64748b; margin-top: 4px; }
   <div id="crossSection"></div>
 </div>
 <script>
+const EMBEDDED = null;
+// Issue #31: "Export File" saves this page with the statuses written into the
+// line above. The copy is taken now, before anything is rendered into the page.
+const PRISTINE_HTML = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 const FINDINGS_DATA = {{FINDINGS_JSON}};
 const ISSUES = FINDINGS_DATA.issues || [];
 const VERIFIED = FINDINGS_DATA.verified_checks || [];
@@ -166,12 +171,16 @@ const SEVERITY_ORDER = ["Critical", "Major", "Minor", "Advisory", "Informational
 // statuses carry over from run to run; each history copy has its own, so
 // opening one never overwrites the live report's (or another run's).
 const liveKey = "thomsonlint-review-" + FINDINGS_DATA.project_name;
-const storageKey = RUN_STAMP ? liveKey + "@" + RUN_STAMP : liveKey;
+// An exported file (#31) has its own key, so opening it changes nobody's own
+// statuses; it starts from the statuses it was exported with.
+const storageKey = (RUN_STAMP ? liveKey + "@" + RUN_STAMP : liveKey)
+  + (EMBEDDED ? "!exported-" + EMBEDDED.exported_at : "");
 // The export fingerprint of the run the live statuses were last opened with.
 const liveFingerprintKey = liveKey + ":fingerprint";
 
 function loadStatuses() {
   let raw = localStorage.getItem(storageKey);
+  if (raw === null && EMBEDDED) return Object.assign({}, EMBEDDED.statuses);
   if (raw === null && RUN_STAMP && DESIGN_INFO.fingerprint
       && localStorage.getItem(liveFingerprintKey) === DESIGN_INFO.fingerprint) {
     // First open of the history copy of the run the live report shows:
@@ -182,7 +191,7 @@ function loadStatuses() {
   try { return JSON.parse(raw) || {}; } catch(e) { return {}; }
 }
 function saveStatuses(s) { localStorage.setItem(storageKey, JSON.stringify(s)); }
-if (!RUN_STAMP && DESIGN_INFO.fingerprint) {
+if (!RUN_STAMP && !EMBEDDED && DESIGN_INFO.fingerprint) {
   try { localStorage.setItem(liveFingerprintKey, DESIGN_INFO.fingerprint); } catch(e) {}
 }
 let statuses = loadStatuses();
@@ -222,6 +231,7 @@ function init() {
   document.getElementById("filterStatus").addEventListener("change", render);
   document.getElementById("btnReset").addEventListener("click", () => { if(confirm("Reset all statuses to Open?")) { statuses = {}; saveStatuses(statuses); render(); } });
   document.getElementById("btnExport").addEventListener("click", exportSummary);
+  document.getElementById("btnExportFile").addEventListener("click", exportFile);
 }
 
 function getStatus(key) { return statuses[key] || "Open"; }
@@ -383,6 +393,7 @@ function renderDesignVersion() {
     if (d.unsaved_changes_at_end && !d.unsaved_changes) t += " — capture left it modified";
     lines.push(t);
   });
+  if (EMBEDDED) lines.unshift(`Shared copy: exported ${EMBEDDED.exported_at.replace("T", " ").replace("Z", " UTC")} with its triage statuses`);
   if (DESIGN_INFO.fingerprint) lines.push(`Export fingerprint: ${DESIGN_INFO.fingerprint} (${DESIGN_INFO.files.length} export file${DESIGN_INFO.files.length === 1 ? "" : "s"})`);
   el.innerHTML = lines.map(esc).join("<br>");
   if (!lines.length) el.style.display = "none";
@@ -519,6 +530,23 @@ function exportSummary() {
     lines.push("");
   }
   navigator.clipboard.writeText(lines.join("\n")).then(() => alert("Summary copied to clipboard."), () => alert("Failed to copy to clipboard."));
+}
+
+function exportFile() {
+  // The page as it was generated, with the statuses in its EMBEDDED line.
+  // "<" is escaped so nothing in a status can close the script element.
+  const stamp = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const data = JSON.stringify({exported_at: stamp, statuses: statuses})
+    .replace(/</g, "\\u003c");
+  const html = PRISTINE_HTML.replace(/^const EMBEDDED = .*;$/m, () => "const EMBEDDED = " + data + ";");
+  const name = FINDINGS_DATA.project_name.replace(/[^A-Za-z0-9._-]+/g, "_")
+    + "-review-shared-" + stamp.slice(0, 16).replace(/[-:]/g, "").replace("T", "-") + ".html";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([html], {type: "text/html"}));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
 }
 
 init();

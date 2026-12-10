@@ -211,6 +211,7 @@ const localStorage = {getItem: k => k in store ? store[k] : null,
 const FINDINGS_DATA = {project_name: "Power"};
 const RUN_STAMP = %s;
 const DESIGN_INFO = {fingerprint: %s};
+const EMBEDDED = %s;
 """ + code + """
 const got = loadStatuses();
 saveStatuses(Object.assign(got, {"X:9": "Ignored"}));
@@ -219,10 +220,10 @@ console.log(JSON.stringify({got: loadStatuses(), store}));
     live = {"thomsonlint-review-Power": '{"A:0": "Accepted"}',
             "thomsonlint-review-Power:fingerprint": "sha256:aaa"}
 
-    def run(store, stamp, fp):
+    def run(store, stamp, fp, embedded=None):
         js = tmp_path / "t.js"
-        js.write_text(script % (json.dumps(store), json.dumps(stamp), json.dumps(fp)),
-                      encoding="utf-8")
+        js.write_text(script % (json.dumps(store), json.dumps(stamp), json.dumps(fp),
+                                json.dumps(embedded)), encoding="utf-8")
         return json.loads(subprocess.run([node, str(js)], capture_output=True,
                                          text=True, check=True).stdout)
 
@@ -240,6 +241,24 @@ console.log(JSON.stringify({got: loadStatuses(), store}));
     assert r["store"]["thomsonlint-review-Power:fingerprint"] == "sha256:new"
     assert json.loads(r["store"]["thomsonlint-review-Power"]) == {
         "A:0": "Accepted", "X:9": "Ignored"}
+    # an exported file (#31): starts from its embedded statuses, saves to its
+    # own key, never touches the live key or the live fingerprint
+    emb = {"exported_at": "2026-12-10T01:04:11Z", "statuses": {"B:1": "Ignored"}}
+    r = run(live, None, "sha256:new", emb)
+    assert r["got"] == {"B:1": "Ignored", "X:9": "Ignored"}
+    assert r["store"]["thomsonlint-review-Power"] == '{"A:0": "Accepted"}'
+    assert r["store"]["thomsonlint-review-Power:fingerprint"] == "sha256:aaa"
+    assert "thomsonlint-review-Power!exported-2026-12-10T01:04:11Z" in r["store"]
+
+
+def test_export_file_marker_is_the_first_script_line():
+    """#31: exportFile rewrites the first line matching its pattern, which must
+    be the EMBEDDED line, ahead of the findings data."""
+    html = gen_report.HTML_TEMPLATE
+    body = html[html.index("<script>") + len("<script>"):]
+    assert body.lstrip("\n").startswith("const EMBEDDED = null;\n")
+    assert re.search(r"^const EMBEDDED = .*;$", body, re.M).group(0) == "const EMBEDDED = null;"
+    assert 'id="btnExportFile"' in html
 
 
 def test_gen_report_stamps_export_date_and_copies_the_run(tmp_path):
