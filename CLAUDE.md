@@ -34,9 +34,9 @@ Byte-identical to `./gen_context.sh > review_instructions.txt`. Use `-o`, not `>
 
 ### Non-interactive review pipeline
 ```bash
-python tools/run_review.py [project]
+python tools/run_review.py [--no-capture] [project]
 ```
-Port of `run_review.sh`: needs `claude` on PATH, no `jq`; validate/report steps run under the same interpreter.
+Captures the design open in Fusion first (`fusion_bridge.main(["ping"])`, then `fusion_export.run`, in-process) and reviews the folder that capture wrote; stops before calling `claude` if Fusion does not answer, and errors if a named project is not the one open (issues #34, #35). `--no-capture` / `THOMSONLINT_NO_CAPTURE=1` reviews existing exports instead (the old behaviour of `run_review.sh`). Needs `claude` on PATH, no `jq`; validate/report steps run under the same interpreter.
 
 ### Validate findings coverage (mandatory before report)
 ```bash

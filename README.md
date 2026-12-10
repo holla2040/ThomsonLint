@@ -53,17 +53,22 @@ The tools run natively wherever Fusion runs — **Windows** (PowerShell) and **m
 
 ### Automated run script
 
-[run_review.py](./tools/run_review.py) runs the whole review non-interactively, auto-detecting the project name from the `exports/` directory:
+[run_review.py](./tools/run_review.py) runs the whole review non-interactively. It first captures the design open in Fusion (`fusion_bridge.py ping`, then `fusion_export.py all`) and reviews the folder that capture wrote; if Fusion does not answer, it stops before anything is spent:
    ```bash
    python tools/run_review.py
    ```
 
-If there are more than one project outputs in the directory, then specify it explicitly on the command line:
+Naming the design makes it check that Fusion has that design open:
    ```bash
    python tools/run_review.py MySpecialProject
    ```
 
-It needs the `claude` command (Claude Code CLI) on your PATH; `jq` is not needed. The model and spend cap come from `THOMSONLINT_MODEL` / `THOMSONLINT_BUDGET`. The original [run_review.sh](./run_review.sh) (bash, needs `jq`) still works on Linux/macOS.
+To review exports you made yourself (the manual ULP path), skip the capture with `--no-capture` or `THOMSONLINT_NO_CAPTURE=1`; the design then comes from `exports/`, and must be named if there is more than one:
+   ```bash
+   python tools/run_review.py --no-capture MySpecialProject
+   ```
+
+It needs the `claude` command (Claude Code CLI) on your PATH; `jq` is not needed. The model and spend cap come from `THOMSONLINT_MODEL` / `THOMSONLINT_BUDGET`. The original [run_review.sh](./run_review.sh) (bash, needs `jq`) still works on Linux/macOS, but does not capture from Fusion.
 
 ## 1. Project Overview
 

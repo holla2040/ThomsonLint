@@ -2,21 +2,27 @@
 """ThomsonLint non-interactive review pipeline — the cross-platform port of run_review.sh.
 
 Usage:
-    python tools/run_review.py                    # auto-detect the design under exports/
-    python tools/run_review.py MySpecialProject   # explicit design (folder or file prefix)
+    python tools/run_review.py                    # capture the design open in Fusion, review it
+    python tools/run_review.py MySpecialProject   # same, and check Fusion has that design open
+    python tools/run_review.py --no-capture [MySpecialProject]
+                                                  # review existing exports, no Fusion
 
 Environment:
-    THOMSONLINT_MODEL   Claude model to use (default: claude-opus-4-7)
-    THOMSONLINT_BUDGET  Max spend in USD per run (default: 3 [dollars])
+    THOMSONLINT_MODEL       Claude model to use (default: claude-opus-4-7)
+    THOMSONLINT_BUDGET      Max spend in USD per run (default: 3 [dollars])
+    THOMSONLINT_NO_CAPTURE  1 = same as --no-capture (exports you made yourself)
 
 Requirements: the ``claude`` (Claude Code CLI) on PATH. No jq: the CLI's JSON
 envelope is parsed here. The validate and report steps run under the same
 Python interpreter as this script (``sys.executable``), so a venv just works.
 
-What it does, in order (same as run_review.sh):
+What it does, in order:
 
-1. Detects the design: its folder exports/<design>/ (written by
-   tools/fusion_export.py), or a legacy flat exports/*-thomson-export-sch.json
+1. Captures the design open in Fusion (issue #34): ``fusion_bridge.py ping``,
+   then ``fusion_export.py all``; the review is of the folder that capture
+   wrote. If Fusion does not answer, it stops before anything is spent.
+   With --no-capture it instead finds the design under exports/: its folder
+   exports/<design>/, or a legacy flat exports/*-thomson-export-sch.json
 2. Regenerates review_instructions.txt (tools/gen_context.py)
 3. ``claude --print`` with --allowedTools, --model, --output-format json,
    --json-schema <tests/findings_schema.json>, --no-session-persistence and
@@ -69,10 +75,11 @@ def _board_for(sch: Path) -> Path:
     return boards[0] if len(boards) == 1 else exact
 
 
-def detect_project(exports: Path, project: str | None) -> tuple[str, Path, Path]:
+def detect_project(exports: Path, project: str | None) -> tuple[str, Path, Path | None]:
     """(project, sch, brd). Each design has its own folder exports/<design>/;
     a legacy flat exports/ still works. The argument names the design folder
-    or the file prefix; without it there must be exactly one design."""
+    or the file prefix; without it there must be exactly one design.
+    ``brd`` is None for a schematic-only design."""
     def folder_sch(folder: Path) -> list[Path]:
         return sorted(folder.glob(f"*{SCH_SUFFIX}")) if folder.is_dir() else []
 
@@ -99,9 +106,35 @@ def detect_project(exports: Path, project: str | None) -> tuple[str, Path, Path]
     if not sch.is_file():
         raise PipelineError(f"Schematic not found: {_rel(sch)}")
     brd = _board_for(sch)
-    if not brd.is_file():
-        raise PipelineError(f"Board file not found: {_rel(brd)}")
-    return name, sch, brd
+    return name, sch, (brd if brd.is_file() else None)
+
+
+def capture_from_fusion(project: str | None) -> tuple[str, Path, Path | None]:
+    """Ping Fusion, capture the design open there, return detect_project's
+    tuple for the folder the capture wrote. Raises PipelineError, before any
+    money is spent, if Fusion does not answer or the capture fails."""
+    import fusion_bridge  # late: --no-capture needs neither module
+    import fusion_export
+
+    if fusion_bridge.main(["ping"]) != 0:
+        raise PipelineError(
+            "Fusion did not answer, so nothing was captured or reviewed. Check that "
+            "Fusion is running with the 'Fusion MCP Server' enabled and the design "
+            "open, or use --no-capture (THOMSONLINT_NO_CAPTURE=1) to review the "
+            "exports already in exports/.")
+    args = fusion_export.build_args(["all"])
+    if fusion_export.run(args) != 0:
+        raise PipelineError("The Fusion capture failed (see above); nothing was reviewed.")
+    folder = getattr(args, "_resolved_out", None)
+    if folder is None:
+        raise PipelineError("The Fusion capture wrote no design folder; nothing was reviewed.")
+    folder = Path(folder)
+    if project and project != folder.name:
+        raise PipelineError(
+            f"You asked for '{project}', but the design open in Fusion is "
+            f"'{folder.name}' (captured to {_rel(folder)}). Select the right design "
+            "in Fusion, or leave out the name.")
+    return detect_project(folder.parent, folder.name)
 
 
 def find_claude() -> str:
@@ -120,16 +153,24 @@ def find_claude() -> str:
 
 
 def build_prompt(project: str, review_date: str, sch: str | None = None,
-                 brd: str | None = None) -> str:
-    sch = sch or f"exports/{project}-thomson-export-sch.json"
-    brd = brd or f"exports/{project}-thomson-export-brd.json"
+                 brd: str | None = None, captured: bool = False) -> str:
+    if sch is None:   # legacy flat exports/
+        sch = f"exports/{project}-thomson-export-sch.json"
+        brd = brd or f"exports/{project}-thomson-export-brd.json"
     folder = sch.rsplit("/", 1)[0] if "/" in sch else "exports"
+    inputs = f"Read and analyse {sch} and {brd}. " if brd else (
+        f"Read and analyse {sch}; the design has no board, so review the "
+        "schematic only. ")
+    step0 = ("The exports were captured from Fusion just before this run: skip "
+             "Step 0 (Live Fusion Capture) and do not try to reach Fusion. "
+             if captured else
+             "Skip Step 0 (Live Fusion Capture): review the exports already in the "
+             "design folder and do not try to reach Fusion. ")
     return (
         "Follow the instructions in review_instructions.txt exactly. "
         f"The design folder is {folder}/: write every working file there and "
         "nowhere outside the repository. "
-        f"Read and analyse {sch} "
-        f"and {brd}. "
+        + step0 + inputs +
         "Output a JSON object matching tests/findings_schema.json. "
         f"Set project_name to '{project}' and review_date to '{review_date}'."
     )
@@ -191,8 +232,14 @@ def _run_step(cmd: list[str]) -> None:
 def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     p = argparse.ArgumentParser(description="ThomsonLint non-interactive review pipeline.")
     p.add_argument("project", nargs="?", default=None,
-                   help="design name (default: auto-detect the one design under exports/)")
+                   help="design name (default: the design open in Fusion; with "
+                        "--no-capture, the one design under exports/)")
+    p.add_argument("--no-capture", action="store_true",
+                   help="don't capture from Fusion; review the existing exports "
+                        "(also THOMSONLINT_NO_CAPTURE=1)")
     args = p.parse_args(argv)
+    no_capture = args.no_capture or os.environ.get(
+        "THOMSONLINT_NO_CAPTURE", "").strip().lower() in ("1", "true", "yes")
     # Claude's summary may hold characters the Windows console/pipe code page
     # cannot encode; degrade them instead of crashing after a paid run.
     if hasattr(sys.stdout, "reconfigure"):
@@ -204,29 +251,40 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     budget = os.environ.get("THOMSONLINT_BUDGET") or DEFAULT_BUDGET
 
     try:
-        # -- 1a. Detect project from exports/ ------------------------------
-        project, sch, brd = detect_project(exports, args.project)
-        folder = sch.parent
-        # -- 1b. Required commands -----------------------------------------
+        # Checked first: a capture is pointless if the review can't run.
         claude = find_claude()
 
+        # -- 1. Capture from Fusion, or find existing exports -------------
+        if no_capture:
+            project, sch, brd = detect_project(exports, args.project)
+            print(f"[1/6] Using existing exports in {_rel(sch.parent)}/ (no capture)",
+                  flush=True)
+        else:
+            print("[1/6] Capturing the design open in Fusion...", flush=True)
+            project, sch, brd = capture_from_fusion(args.project)
+        folder = sch.parent
+        if brd is None:
+            print(f"      No board export in {_rel(folder)}/: schematic-only review")
+
         # -- 2. Regenerate review instructions ----------------------------
-        print("[1/5] Regenerating review_instructions.txt...", flush=True)
+        print("[2/6] Regenerating review_instructions.txt...", flush=True)
         gen_context.write_bundle(REPO_ROOT / "review_instructions.txt", REPO_ROOT)
 
         review_date = datetime.date.today().isoformat()
         findings = folder / f"{project}-findings.json"
         report = folder / f"{project}-review.html"
-        print(f"[2/5] Project : {project}")
+        print(f"[3/6] Project : {project}")
         print(f"      Date    : {review_date}")
         print(f"      Model   : {model}")
         print(f"      Budget  : ${budget}")
 
         # -- 3. Run AI review ----------------------------------------------
-        print("[3/5] Running AI review (this may take a minute)...", flush=True)
+        print("[4/6] Running AI review (this may take a minute)...", flush=True)
         schema_text = (REPO_ROOT / "tests" / "findings_schema.json").read_text(encoding="utf-8")
         cmd = build_claude_cmd(claude, build_prompt(project, review_date,
-                                                    _rel(sch), _rel(brd)),
+                                                    _rel(sch),
+                                                    _rel(brd) if brd else None,
+                                                    captured=not no_capture),
                                model, budget, schema_text)
         envelope_path = folder / ".claude.output"
         with open(envelope_path, "wb") as out:
@@ -249,11 +307,11 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         return 1
 
     # -- 4. Validate all JSON files ----------------------------------------
-    print("[4/5] Validate findings report...", flush=True)
+    print("[5/6] Validate findings report...", flush=True)
     _run_step([sys.executable, "validate_json.py"])
 
     # -- 5. Generate HTML report -------------------------------------------
-    print("[5/5] Generating HTML report...", flush=True)
+    print("[6/6] Generating HTML report...", flush=True)
     _run_step([sys.executable, "tools/gen_report.py", _rel(findings),
                "--output", _rel(folder) + "/"])
 

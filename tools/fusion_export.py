@@ -1367,7 +1367,7 @@ ARCHIVE_KINDS = {
 }
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_args(argv: list[str] | None = None) -> argparse.Namespace:
     repo = Path(__file__).resolve().parent.parent
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--fusion-host", default=None)
@@ -1392,7 +1392,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.verb == "all" and args.skip_images:
         kinds = tuple(k for k in kinds if k != "images")
     args.archive_kinds = kinds
+    return args
 
+
+def run(args: argparse.Namespace) -> int:
+    """Run a capture from ``build_args``. On success ``args._resolved_out`` is
+    the design folder it wrote (``run_review.py`` reviews that folder)."""
     exp = Exporter(FusionBridge(host=args.fusion_host))
     try:
         exp.leave_design_document()
@@ -1412,6 +1417,10 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 2
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run(build_args(argv))
 
 
 if __name__ == "__main__":

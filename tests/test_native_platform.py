@@ -276,7 +276,7 @@ def _run_pipeline(tmp_path, monkeypatch, envelope: dict, rc: int = 0,
 
     cwd = os.getcwd()
     try:
-        result = run_review.main(argv or [], runner=runner)
+        result = run_review.main(["--no-capture", *(argv or [])], runner=runner)
     finally:
         os.chdir(cwd)
     return result, calls
@@ -333,3 +333,75 @@ def test_run_review_claude_failure_and_detection(tmp_path, monkeypatch, capsys):
     rc, calls = _run_pipeline(tmp_path / "b", monkeypatch, {}, argv=["nope"])
     assert rc == 1 and not calls
     assert "Schematic not found: exports/nope-thomson-export-sch.json" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# run_review.py: capture from Fusion before reviewing (issues #34, #35)
+# ---------------------------------------------------------------------------
+
+def _fake_capture(monkeypatch, tmp_path, ping_rc=0, design="Power"):
+    import fusion_bridge
+    import fusion_export
+    folder = tmp_path / "exports" / design
+    seen = {}
+
+    def run(args):
+        seen["verb"] = args.verb
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{design}-thomson-export-sch.json").write_text("{}", encoding="utf-8")
+        (folder / f"{design}-thomson-export-brd.json").write_text("{}", encoding="utf-8")
+        args._resolved_out = folder
+        return 0
+
+    monkeypatch.setattr(fusion_bridge, "main", lambda argv: ping_rc)
+    monkeypatch.setattr(fusion_export, "run", run)
+    return seen
+
+
+def test_run_review_captures_the_fusion_design(tmp_path, monkeypatch, capsys):
+    _copy_repo_subset(tmp_path)
+    # A stale second design must not matter: Fusion decides (issue #35).
+    (tmp_path / "exports" / "Other").mkdir(parents=True)
+    (tmp_path / "exports" / "Other" / "Other-thomson-export-sch.json").write_text("{}")
+    seen = _fake_capture(monkeypatch, tmp_path)
+    monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("THOMSONLINT_NO_CAPTURE", raising=False)
+    name, sch, brd = run_review.capture_from_fusion(None)
+    assert seen["verb"] == "all"
+    assert name == "Power" and sch.parent.name == "Power" and brd is not None
+    p = run_review.build_prompt(name, "2026-12-09", run_review._rel(sch),
+                                run_review._rel(brd), captured=True)
+    assert "captured from Fusion just before this run" in p
+
+
+def test_run_review_stops_before_spending_when_fusion_is_down(tmp_path, monkeypatch, capsys):
+    _copy_repo_subset(tmp_path)
+    _fake_capture(monkeypatch, tmp_path, ping_rc=2)
+    monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(run_review, "find_claude", lambda: "claude-fake")
+    monkeypatch.delenv("THOMSONLINT_NO_CAPTURE", raising=False)
+    calls = []
+    cwd = os.getcwd()
+    try:
+        rc = run_review.main([], runner=lambda *a, **k: calls.append(a))
+    finally:
+        os.chdir(cwd)
+    assert rc == 1 and not calls
+    assert "Fusion did not answer" in capsys.readouterr().out
+
+
+def test_run_review_rejects_a_name_fusion_does_not_have_open(tmp_path, monkeypatch):
+    _copy_repo_subset(tmp_path)
+    _fake_capture(monkeypatch, tmp_path, design="Power")
+    monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
+    with pytest.raises(run_review.PipelineError, match="open in Fusion is 'Power'"):
+        run_review.capture_from_fusion("Actuator_Controller")
+
+
+def test_run_review_no_capture_env(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("THOMSONLINT_NO_CAPTURE", "1")
+    import fusion_bridge
+    monkeypatch.setattr(fusion_bridge, "main", lambda argv: pytest.fail("pinged Fusion"))
+    rc, calls = _run_pipeline(tmp_path, monkeypatch, {"result": "x"}, rc=7)
+    assert rc == 7 and calls
+    assert "Skip Step 0" in calls[0][2]
