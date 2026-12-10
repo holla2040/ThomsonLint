@@ -53,6 +53,7 @@ import os
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -123,6 +124,22 @@ def detect_project(exports: Path, project: str | None) -> tuple[str, Path, Path 
 
 
 SCOPES = {"full": "full", "sch": "schematic", "brd": "board"}
+
+
+def partial_review_note(scope: str) -> str | None:
+    """The line printed before anything happens on a partial review (#30)."""
+    return {"sch": "NOTE: partial review: schematic (no board capture, schematic "
+                   "findings only)",
+            "brd": "NOTE: partial review: board (layout findings only; the "
+                   "schematic is read for context)"}.get(scope)
+
+
+class _HelpFormatter(argparse.HelpFormatter):
+    """Keep the line breaks written in a help text; wrap each line."""
+
+    def _split_lines(self, text, width):
+        return [line for part in text.splitlines()
+                for line in (textwrap.wrap(part, width) or [""])]
 
 
 def capture_from_fusion(project: str | None, scope: str = "full") -> tuple[str, Path, Path | None]:
@@ -324,13 +341,16 @@ def _run_step(cmd: list[str]) -> None:
 
 
 def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
-    p = argparse.ArgumentParser(description="ThomsonLint non-interactive review pipeline.")
+    p = argparse.ArgumentParser(description="ThomsonLint non-interactive review pipeline.",
+                                formatter_class=_HelpFormatter)
     p.add_argument("project", nargs="?", default=None,
                    help="design name (default: the design open in Fusion; with "
                         "--no-capture, the one design under exports/)")
     p.add_argument("--scope", choices=["full", "sch", "brd"], default="full",
-                   help="sch: schematic findings only, no board capture; brd: "
-                        "layout findings only (issue #30). Default: full")
+                   metavar="<full|sch|brd>",
+                   help="sch:  schematic findings only, no board capture\n"
+                        "brd:  layout findings only\n"
+                        "full: everything (default)")
     p.add_argument("--no-capture", action="store_true",
                    help="don't capture from Fusion; review the existing exports "
                         "(also THOMSONLINT_NO_CAPTURE=1)")
@@ -341,6 +361,10 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     # cannot encode; degrade them instead of crashing after a paid run.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
+
+    note = partial_review_note(args.scope)
+    if note:
+        print(note, flush=True)
 
     os.chdir(REPO_ROOT)
     exports = REPO_ROOT / "exports"
@@ -381,7 +405,7 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         print(f"      Budget  : ${budget}")
 
         # -- 3. Run AI review ----------------------------------------------
-        print("[4/6] Running AI review (this may take a minute)...", flush=True)
+        print("[4/6] Running AI review (this may take a few minutes)...", flush=True)
         schema_text = (REPO_ROOT / "tests" / "findings_schema.json").read_text(encoding="utf-8")
         cmd = build_claude_cmd(claude, build_prompt(project, review_date,
                                                     _rel(sch),

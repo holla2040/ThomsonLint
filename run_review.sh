@@ -97,7 +97,7 @@ echo "      Model   : ${MODEL}"
 echo "      Budget  : \$${MAX_BUDGET}"
 
 # ── 3. Run AI review ─────────────────────────────────────────────────────────
-echo "[3/5] Running AI review (this may take a minute)..."
+echo "[3/5] Running AI review (this may take a few minutes)..."
 
 PROMPT="Follow the instructions in review_instructions.txt exactly. \
 Read and analyse exports/${PROJECT}-thomson-export-sch.json \

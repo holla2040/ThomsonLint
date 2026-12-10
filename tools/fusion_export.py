@@ -1390,7 +1390,7 @@ def _write_json(doc: dict, path: Path) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
         f.write("\n")
-    print(f"wrote {path}")
+    print(f"exported {path}")
 
 
 def _design_name(exp: Exporter, board_side: bool) -> str:
@@ -1610,7 +1610,7 @@ def _copy_images(produced: list[str], out: Path) -> list[Path]:
         copied.append(dst)
     previews = make_previews(copied, out)
     if previews:
-        print(f"wrote {len(previews)} preview image(s) to {out / 'preview'}")
+        print(f"exported {len(previews)} preview image(s) to {out / 'preview'}")
     return copied
 
 

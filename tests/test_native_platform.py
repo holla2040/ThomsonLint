@@ -506,6 +506,37 @@ def test_run_review_scope_prompts():
     assert "review_scope" not in run_review.build_prompt("p", "2026-12-09", sch, brd)
 
 
+def test_partial_review_note_comes_first_and_help_lists_scopes(tmp_path, monkeypatch, capsys):
+    # Turbo's #30 follow-ups: a clear note before anything else, and readable help.
+    assert run_review.partial_review_note("full") is None
+    assert run_review.partial_review_note("sch").startswith("NOTE: partial review: schematic")
+    assert run_review.partial_review_note("brd").startswith("NOTE: partial review: board")
+    monkeypatch.setattr(run_review, "find_claude", lambda: (_ for _ in ()).throw(
+        run_review.PipelineError("stop here")))
+    cwd = os.getcwd()
+    try:
+        assert run_review.main(["--scope", "sch"]) == 1
+    finally:
+        os.chdir(cwd)
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("NOTE: partial review: schematic") and "stop here" in out[1]
+
+    with pytest.raises(SystemExit):
+        run_review.main(["--help"])
+    help_text = capsys.readouterr().out
+    assert "[--scope <full|sch|brd>]" in help_text and "issue #30" not in help_text
+    lines = [l.strip() for l in help_text.splitlines()]
+    assert "sch:  schematic findings only, no board capture" in lines
+    assert "brd:  layout findings only" in lines
+    assert "full: everything (default)" in lines
+
+
+def test_design_review_command_prints_the_note_first():
+    text = (REPO / ".claude" / "commands" / "design-review.md").read_text(encoding="utf-8")
+    assert "before any tool call" in text
+    assert '"NOTE: partial review: schematic"' in text and '"NOTE: partial review: board"' in text
+
+
 def test_run_review_scope_brd_needs_a_board(tmp_path, monkeypatch, capsys):
     _copy_repo_subset(tmp_path)
     (tmp_path / "exports" / "demo-thomson-export-sch.json").write_text("{}", encoding="utf-8")
