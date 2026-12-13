@@ -451,6 +451,33 @@ def chain_outline(segments: list[tuple]) -> list[list[float]]:
     return [[r4(x), r4(y)] for x, y in pts]
 
 
+def schematic_notes(texts: list[dict], sheets: list[dict]) -> list[dict]:
+    """The free text drawn on the schematic sheets (designer notes such as a
+    maximum load current), in sheet order (issue #43).
+
+    ``texts`` are ``electronics.Text`` rows, lengths already in mm. Text that
+    belongs to a symbol, package or the board is left out; the sheet number
+    comes from the ``electronics.Sheet`` row (None if it isn't one of them).
+    """
+    number = {s["object_id"]: int(s["number"]) for s in sheets
+              if s.get("object_id") is not None and s.get("number") is not None}
+    notes = []
+    for t in texts:
+        value = str(t.get("value", "")).strip()
+        if (not value or not t.get("sheet_object_id") or t.get("symbol_object_id")
+                or t.get("package_object_id") or t.get("board_object_id")):
+            continue
+        notes.append({
+            "sheet": number.get(t["sheet_object_id"]),
+            "text": value,
+            "layer": t.get("layer"),
+            "x_mm": r4(t.get("x", 0.0)),
+            "y_mm": r4(t.get("y", 0.0)),
+        })
+    notes.sort(key=lambda n: (n["sheet"] is None, n["sheet"] or 0, -n["y_mm"], n["x_mm"]))
+    return notes
+
+
 def rows_to_mm(rows: list[dict], unit: str | None) -> list[dict]:
     """Convert the length fields of ``rows`` from ``unit`` to millimetres, in place."""
     if unit is None or unit == "mm":
@@ -766,6 +793,10 @@ class Exporter:
         pins = self._by_id(self._read("electronics.Pin"))
         part_by_id = self._by_id(parts)
         variantdefs = self._read("electronics.VariantDef")
+        try:
+            notes = schematic_notes(self._read("electronics.Text"), sheets)
+        except (BridgeError, ValueError, KeyError):
+            notes = None    # a build without the entity: no notes, not an empty list
 
         attrs = self._read("electronics.Attribute")
         if not attrs and parts:
@@ -892,6 +923,7 @@ class Exporter:
             },
             "components": components,
             "nets": net_entries,
+            "notes": notes,
             "analysis": {
                 "power_nets": power_nets,
                 "ground_nets": ground_nets,

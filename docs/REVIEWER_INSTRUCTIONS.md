@@ -129,6 +129,7 @@ If a ThomsonLint JSON export file is provided (identified by the `"thomsonlint_v
 *   Full net connectivity with pin directions, net classes, and signal classification (power, ground, clock, differential)
 *   Board layout data: dimensions, layer stackup, polygons/pours, DRC errors, mounting holes. `board.vias[]` lists every via (net, position, drill, diameter — null when it comes from the design rules — and start/end layer), and `board.polygons[]` carries each pour's full settings (width, spacing, isolate, thermals and thermal width, orphans, hatching, rank, `fill_visible`) and its outline as `outline_mm` vertices. Use these for via placement, stitching density, via current capacity and pour coverage instead of reading Fusion live: a live read can't be repeated from the exports and isn't citable (issue #37). The poured fill itself is not in the data (Fusion computes it); when `fill_visible` is false the renders show pour outlines only, so say so rather than inferring a gap in the plane.
 *   Pre-computed analysis: decoupling proximity, ESD proximity, floating inputs, single-pin nets, component edge distances, ground plane detection
+*   Schematic notes: `notes[]` in the schematic export holds the free text drawn on each sheet (`sheet`, `text`, `layer`, position). See "Part Data, Ratings and Design Notes" below for how to use them.
 *   **No Connect pins are intentional.** A pin whose direction is `NC`, and any unused connector pin, is never a floating-input (`SCH_FLOAT_001`) or single-pin-net finding. Do not recommend tying it to ground or a supply. That rule covers inputs of active devices only.
 *   Layer stackup (when `<project>-thomson-export-stack.json` is present): physical copper-layer ordering top→inner→bottom from `copper_stack[]`, the full used-vs-unused layer table from `all_layers[]`, and `copper_layer_count`. Use this whenever a finding involves return paths, stripline/microstrip behavior, or claims about which layer references which.
 
@@ -187,6 +188,20 @@ To generate the ThomsonLint JSON exports from a live Fusion session, use **Step 
 ```
 RUN fusion-electronics-export.ulp
 ```
+
+### Part Data, Ratings and Design Notes
+
+These rules apply to every component you identify and every figure you quote (issue #43, #44, #37):
+
+1.  **The part number comes from `device` and `value`.** A component's `description` is the library's headline text. It is often written once for the whole device set, so it can name a different variant from the one placed (e.g. `device` `5.0SMDJXXA60V` with a description naming 5.0SMDJ64A). Identify the part, choose its datasheet and name it in findings from `device` / `value` (and attributes such as `MPN`). When the description disagrees with them, go by `device` / `value` and write an Advisory issue (`scope: "Schematic"`) saying the library description names a different part, so the designer can fix the library.
+
+2.  **Every datasheet figure comes from a datasheet file, with its page.** A rating, limit or characteristic in a finding (Isat, DCR, VRWM, clamp voltage, current limit...) must be read from a PDF in the export folder and cited as `"<file>.pdf p.<n>"`. Never quote a figure from memory, even for a well-known part. If you can't get the datasheet (Process steps 3–4), write the row with `verdict: "unverified"` and `datasheet: "not available"`, list the missing datasheet in the entry's description, and don't base a severity on a figure you couldn't check.
+
+3.  **Part attributes are annotations.** A value or rating carried in a component's `attributes` (e.g. `FUSE_RATING=15A/32V`, `FUSE_INCLUDED_PN`, `VOLTAGE`, `CURRENT`, `TOLERANCE`) counts as annotated: cite it and use it. Do not report the rating as missing, and never recommend editing `VALUE` to hold it; many libraries lock `VALUE`. When something truly is missing, recommend adding an attribute.
+
+4.  **Schematic notes are design constraints.** Text in `notes[]` (and visible on the sheet renders) records the designer's intent, e.g. a maximum load current, an input range, or a part to fit. Treat a stated limit as the design requirement: size checks (inductor saturation, fuse, trace current, thermal) against it, cite the schematic export for it. A part that meets the noted limit but not a controller's full capability is not an issue (say so in a verified check if useful). If a note contradicts the design, report that.
+
+5.  **A recommendation that removes a connection must say what keeps the nets joined.** Before advising the designer to delete or move a link (a 0 Ω resistor, net tie, jumper, ground connection), check in the export whether it is the only connection between those nets. If it is, the recommendation must name the connection that replaces it and where (e.g. "move R9 to C26's ground pad", not "drop R9"). Never leave a ground or supply net without a connection the circuit needs.
 
 ### File Correlation Requirements
 
