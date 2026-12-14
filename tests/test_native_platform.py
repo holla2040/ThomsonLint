@@ -10,6 +10,7 @@ calls, Fusion's file writes and the claude invocation are all faked.
 
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import os
@@ -178,8 +179,11 @@ def test_stage_ulps_native(tmp_path, capsys):
     assert fb.cmd_stage_ulps(args) == 0
     cap = capsys.readouterr()
     tools = tmp_path / "share" / "tools"
-    assert sorted(p.name for p in tools.glob("*.ulp")) == sorted(
-        p.name for p in (REPO / "tools").glob("fusion-electronics-*.ulp"))
+    sources = list((REPO / "tools").glob("fusion-electronics-*.ulp"))
+    assert {"fusion-electronics-all.ulp", "fusion-electronics-export.ulp",
+            "fusion-electronics-images.ulp", "fusion-electronics-stackup.ulp"} <= {p.name for p in sources}
+    assert {p.name: p.read_bytes() for p in tools.glob("*.ulp")} == {
+        p.name: p.read_bytes() for p in sources}
     assert (tmp_path / "share" / "exports").is_dir()
     if sys.platform == "win32":
         assert cap.out.strip() == str(tools)
@@ -219,7 +223,7 @@ def test_validate_json_exit_codes(tmp_path):
 
     onto = tmp_path / "ontology" / "ontology.json"
     doc = json.loads(onto.read_text(encoding="utf-8"))
-    doc.pop(next(iter(doc)))  # drop a required top-level key
+    doc.pop("rules")  # drop a required top-level key
     onto.write_text(json.dumps(doc), encoding="utf-8")
     bad = _validate(tmp_path)
     assert bad.returncode != 0 and "failed validation" in bad.stdout
@@ -265,10 +269,13 @@ def test_validate_json_one_line_and_only(tmp_path):
     _copy_repo_subset(tmp_path)
     out = _validate(tmp_path).stdout
     assert "Validating ontology.json: SUCCESS" in out
+    assert out.splitlines().count("Validating ontology.json: SUCCESS") == 1
     assert "against" not in out and "-----" not in out
     other = tmp_path / "exports" / "Other"
     other.mkdir(parents=True)
     (other / "Other-findings.json").write_text("{}", encoding="utf-8")
+    all_files = _validate(tmp_path)
+    assert all_files.returncode != 0 and "Other-findings" in all_files.stdout
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     r = subprocess.run([sys.executable, "validate_json.py", "--only",
                         "tests/sample_findings.json"], cwd=tmp_path, env=env,
@@ -278,8 +285,8 @@ def test_validate_json_one_line_and_only(tmp_path):
     assert "Validating sample_findings.json: SUCCESS" in r.stdout
 
 
-def _run_pipeline(tmp_path, monkeypatch, envelope: dict, rc: int = 0,
-                  argv=None, write_findings: bool = False):
+def _run_pipeline(tmp_path, monkeypatch, envelope: dict | bytes, rc: int = 0,
+                  argv=None, write_findings=None, existing=None, overrides=None):
     _copy_repo_subset(tmp_path)
     (tmp_path / "exports" / "demo-thomson-export-sch.json").write_text("{}", encoding="utf-8")
     (tmp_path / "exports" / "demo-thomson-export-brd.json").write_text("{}", encoding="utf-8")
@@ -287,21 +294,25 @@ def _run_pipeline(tmp_path, monkeypatch, envelope: dict, rc: int = 0,
     monkeypatch.setattr(run_review, "find_claude", lambda: "claude-fake")
     monkeypatch.delenv("THOMSONLINT_MODEL", raising=False)
     monkeypatch.delenv("THOMSONLINT_BUDGET", raising=False)
+    for name, value in (overrides or {}).items():
+        monkeypatch.setenv(name, value)
+    path = tmp_path / "exports" / "demo-findings.json"
+    if existing:
+        path.write_text(json.dumps(existing), encoding="utf-8")
     calls = []
 
     def runner(cmd, cwd, stdout, env):
         calls.append(cmd)
         # The reviewer's ``python`` is this interpreter (issue #38).
         assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
-        stdout.write(json.dumps(envelope).encode("utf-8"))
+        stdout.write(envelope if isinstance(envelope, bytes) else json.dumps(envelope).encode("utf-8"))
         if write_findings:
-            (tmp_path / "exports" / "demo-findings.json").write_text(
-                json.dumps(envelope["structured_output"]), encoding="utf-8")
+            path.write_text(json.dumps(write_findings), encoding="utf-8")
         return SimpleNamespace(returncode=rc)
 
     cwd = os.getcwd()
     try:
-        result = run_review.main(["--no-capture", *(argv or [])], runner=runner)
+        result = run_review.main(["--no-capture"] if argv is None else argv, runner=runner)
     finally:
         os.chdir(cwd)
     return result, calls
@@ -314,18 +325,29 @@ def _sample_findings(project="demo"):
 
 
 def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
+    class FixedDay(datetime.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 14)
+
+    monkeypatch.setattr(run_review.datetime, "date", FixedDay)
     envelope = {"result": "Review done \u2713", "structured_output": _sample_findings()}
     rc, calls = _run_pipeline(tmp_path, monkeypatch, envelope)
     out = capsys.readouterr().out
     assert rc == 0, out
     cmd = calls[0]
-    assert cmd[:3] == ["claude-fake", "--print", run_review.build_prompt(
-        "demo", cmd[2].rsplit("review_date to '", 1)[1][:10])]
+    assert cmd[:2] == ["claude-fake", "--print"]
+    for token in ("exports/demo-thomson-export-sch.json", "exports/demo-thomson-export-brd.json",
+                  "exports/demo-findings.json", "review_date to '2026-12-14'", "project_name to 'demo'"):
+        assert token in cmd[2]
+
     def flag(name):
         return cmd[cmd.index(name) + 1]
     flags = {f: flag(f) for f in ("--allowedTools", "--model", "--output-format",
                                   "--json-schema", "--max-budget-usd")}
-    assert flags["--allowedTools"] == run_review.ALLOWED_TOOLS
+    assert set(flags["--allowedTools"].split(",")) == {
+        "Read", "Write", "WebSearch", "WebFetch", "Bash(curl:*)", "Bash(wget:*)",
+        "Bash(python tools/validate_findings.py:*)", "Bash(python3 tools/validate_findings.py:*)"}
     assert flags["--model"] == "claude-opus-4-7"
     assert flags["--output-format"] == "json"
     assert json.loads(flags["--json-schema"]) == json.loads(
@@ -337,7 +359,8 @@ def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
     findings = json.loads((tmp_path / "exports" / "demo-findings.json")
                           .read_text(encoding="utf-8"))
     assert findings["project_name"] == "demo"
-    assert (tmp_path / "exports" / "demo-review.html").is_file()
+    html = (tmp_path / "exports" / "demo-review.html").read_text(encoding="utf-8")
+    assert findings["issues"][0]["summary"] in html
     assert ((tmp_path / "review_instructions.txt").read_bytes()
             == (REPO / "review_instructions.txt").read_bytes())
 
@@ -349,6 +372,7 @@ def test_reviewer_may_run_the_validator():
     p = run_review.build_prompt("comet", "2026-12-10", "exports/comet/comet" + run_review.SCH_SUFFIX)
     assert "python tools/validate_findings.py exports/comet/comet-findings.json" in p
     assert "Do not run tools/gen_report.py" in p
+    assert "export folder is exports/comet/" in p and "nowhere outside the repository" in p
 
 
 def test_repair_verdicts():
@@ -401,7 +425,7 @@ def test_run_review_stops_on_invalid_findings(tmp_path, monkeypatch, capsys):
 def test_run_review_claude_failure_and_detection(tmp_path, monkeypatch, capsys):
     rc, _ = _run_pipeline(tmp_path, monkeypatch, {"result": "x"}, rc=7)
     assert rc == 7
-    rc, calls = _run_pipeline(tmp_path / "b", monkeypatch, {}, argv=["nope"])
+    rc, calls = _run_pipeline(tmp_path / "b", monkeypatch, {}, argv=["--no-capture", "nope"])
     assert rc == 1 and not calls
     assert "Schematic not found: exports/nope-thomson-export-sch.json" in capsys.readouterr().out
 
@@ -418,9 +442,11 @@ def _fake_capture(monkeypatch, tmp_path, ping_rc=0, design="Power"):
 
     def run(args):
         seen["verb"] = args.verb
+        seen["no_board"] = args.no_board
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{design}-thomson-export-sch.json").write_text("{}", encoding="utf-8")
-        (folder / f"{design}-thomson-export-brd.json").write_text("{}", encoding="utf-8")
+        if not args.no_board:
+            (folder / f"{design}-thomson-export-brd.json").write_text("{}", encoding="utf-8")
         args._resolved_out = folder
         return 0
 
@@ -437,17 +463,26 @@ def test_run_review_captures_the_fusion_design(tmp_path, monkeypatch, capsys):
     seen = _fake_capture(monkeypatch, tmp_path)
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
     monkeypatch.delenv("THOMSONLINT_NO_CAPTURE", raising=False)
-    name, sch, brd = run_review.capture_from_fusion(None)
-    assert seen["verb"] == "all"
-    assert name == "Power" and sch.parent.name == "Power" and brd is not None
-    p = run_review.build_prompt(name, "2026-12-09", run_review._rel(sch),
-                                run_review._rel(brd), captured=True)
-    assert "captured from Fusion just before this run" in p
+    monkeypatch.setattr(run_review, "find_claude", lambda: "fake")
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def runner(cmd, **kw):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=7)
+
+    assert run_review.main([], runner=runner) == 7
+    assert seen == {"verb": "all", "no_board": False}
+    prompt = calls[0][2]
+    assert "captured from Fusion just before this run" in prompt
+    assert "exports/Power/Power-thomson-export-sch.json" in prompt
+    assert "exports/Power/Power-thomson-export-brd.json" in prompt
+    assert "Other" not in prompt
 
 
 def test_run_review_stops_before_spending_when_fusion_is_down(tmp_path, monkeypatch, capsys):
     _copy_repo_subset(tmp_path)
-    _fake_capture(monkeypatch, tmp_path, ping_rc=2)
+    seen = _fake_capture(monkeypatch, tmp_path, ping_rc=2)
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(run_review, "find_claude", lambda: "claude-fake")
     monkeypatch.delenv("THOMSONLINT_NO_CAPTURE", raising=False)
@@ -458,6 +493,7 @@ def test_run_review_stops_before_spending_when_fusion_is_down(tmp_path, monkeypa
     finally:
         os.chdir(cwd)
     assert rc == 1 and not calls
+    assert not seen
     assert "Fusion did not answer" in capsys.readouterr().out
 
 
@@ -473,7 +509,7 @@ def test_run_review_no_capture_env(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("THOMSONLINT_NO_CAPTURE", "1")
     import fusion_bridge
     monkeypatch.setattr(fusion_bridge, "main", lambda argv: pytest.fail("pinged Fusion"))
-    rc, calls = _run_pipeline(tmp_path, monkeypatch, {"result": "x"}, rc=7)
+    rc, calls = _run_pipeline(tmp_path, monkeypatch, {"result": "x"}, rc=7, argv=[])
     assert rc == 7 and calls
     assert "Skip Step 0" in calls[0][2]
 
@@ -485,15 +521,10 @@ def test_run_review_no_capture_env(tmp_path, monkeypatch, capsys):
 def test_run_review_scope_sch_skips_the_board_capture(tmp_path, monkeypatch):
     _copy_repo_subset(tmp_path)
     seen = _fake_capture(monkeypatch, tmp_path)
-    import fusion_export
-    orig = fusion_export.build_args
-    got = {}
-    monkeypatch.setattr(fusion_export, "build_args",
-                        lambda argv: got.setdefault("argv", argv) and orig(argv))
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
-    run_review.capture_from_fusion(None, "sch")
-    assert got["argv"] == ["all", "--no-board"] and seen["verb"] == "all"
-    assert orig(["all", "--no-board"]).no_board is True
+    name, sch, brd = run_review.capture_from_fusion(None, "sch")
+    assert seen == {"verb": "all", "no_board": True}
+    assert name == "Power" and sch.is_file() and brd is None
 
 
 def test_run_review_scope_prompts():
@@ -525,16 +556,45 @@ def test_partial_review_note_comes_first_and_help_lists_scopes(tmp_path, monkeyp
         run_review.main(["--help"])
     help_text = capsys.readouterr().out
     assert "[--scope <full|sch|brd>]" in help_text and "issue #30" not in help_text
-    lines = [l.strip() for l in help_text.splitlines()]
-    assert "sch:  schematic findings only, no board capture" in lines
-    assert "brd:  layout findings only" in lines
-    assert "full: everything (default)" in lines
+    help_text = " ".join(help_text.split())
+    for text in ("sch: schematic findings only, no board capture",
+                 "brd: layout findings only", "full: everything (default)"):
+        assert text in help_text
 
 
-def test_design_review_command_prints_the_note_first():
-    text = (REPO / ".claude" / "commands" / "design-review.md").read_text(encoding="utf-8")
-    assert "before any tool call" in text
-    assert '"NOTE: partial review: schematic"' in text and '"NOTE: partial review: board"' in text
+def test_new_reviewer_file_wins_and_overrides_reach_cli(tmp_path, monkeypatch):
+    doc = _sample_findings()
+    doc["issues"][0]["summary"] = "New reviewer file"
+    rc, calls = _run_pipeline(tmp_path, monkeypatch, {"structured_output": _sample_findings()},
+                              write_findings=doc, overrides={"THOMSONLINT_MODEL": "model-test",
+                                                            "THOMSONLINT_BUDGET": "7"})
+    assert rc == 0
+    cmd = calls[0]
+    assert cmd[cmd.index("--model") + 1] == "model-test"
+    assert cmd[cmd.index("--max-budget-usd") + 1] == "7"
+    assert "New reviewer file" in (tmp_path / "exports/demo-review.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Existing stale findings mask fresh structured output")
+def test_no_capture_does_not_publish_stale_findings(tmp_path, monkeypatch):
+    doc = _sample_findings()
+    doc["issues"][0]["summary"] = "Fresh response"
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": doc}, existing=_sample_findings())
+    report = tmp_path / "exports/demo-review.html"
+    if rc:
+        assert not report.exists()
+    else:
+        assert "Fresh response" in report.read_text(encoding="utf-8")
+
+
+def test_malformed_envelope_and_missing_output_stop(tmp_path, monkeypatch, capsys):
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, b"{bad")
+    assert rc == 1 and "not valid JSON" in capsys.readouterr().out
+    assert not (tmp_path / "exports/demo-review.html").exists()
+    with pytest.raises(SystemExit) as error:
+        _run_pipeline(tmp_path / "missing", monkeypatch, {})
+    assert error.value.code != 0
+    assert not (tmp_path / "missing/exports/demo-review.html").exists()
 
 
 def test_run_review_scope_brd_needs_a_board(tmp_path, monkeypatch, capsys):

@@ -1,0 +1,1676 @@
+{
+  "thomsonlint_version": "1.0",
+  "export_date": "12/14/2026 03:43 PM",
+  "mode": "stackup",
+  "project": {
+    "name": "temp brd.brd",
+    "variant": "''"
+  },
+  "all_layers": [
+    {
+      "number": 1,
+      "name": "Top",
+      "used": true,
+      "is_copper": true,
+      "visible": true
+    },
+    {
+      "number": 2,
+      "name": "GND",
+      "used": true,
+      "is_copper": true,
+      "visible": true
+    },
+    {
+      "number": 3,
+      "name": "Route3",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 4,
+      "name": "Route4",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 5,
+      "name": "Route5",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 6,
+      "name": "Route6",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 7,
+      "name": "Route7",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 8,
+      "name": "Route8",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 9,
+      "name": "Route9",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 10,
+      "name": "Route10",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 11,
+      "name": "Route11",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 12,
+      "name": "Route12",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 13,
+      "name": "Route13",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 14,
+      "name": "Route14",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 15,
+      "name": "Route15",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 16,
+      "name": "Route16",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 17,
+      "name": "Pads",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 18,
+      "name": "Vias",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 19,
+      "name": "Unrouted",
+      "used": false,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 20,
+      "name": "BoardOutline",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 21,
+      "name": "SilkscreenTop",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 22,
+      "name": "SilkscreenBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 23,
+      "name": "OriginsTop",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 24,
+      "name": "OriginsBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 25,
+      "name": "NamesTop",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 26,
+      "name": "NamesBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 27,
+      "name": "ValuesTop",
+      "used": true,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 28,
+      "name": "ValuesBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 29,
+      "name": "SolderMaskTop",
+      "used": true,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 30,
+      "name": "SolderMaskBottom",
+      "used": true,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 31,
+      "name": "StencilTop",
+      "used": true,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 32,
+      "name": "StencilBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 33,
+      "name": "FinishTop",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 34,
+      "name": "FinishBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 35,
+      "name": "GlueTop",
+      "used": true,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 36,
+      "name": "GlueBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 37,
+      "name": "TestTop",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 38,
+      "name": "TestBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 39,
+      "name": "ComponentExcludeTop",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 40,
+      "name": "ComponentExcludeBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 41,
+      "name": "RestrictCopper",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 42,
+      "name": "RestrictBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 43,
+      "name": "RestrictVias",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 44,
+      "name": "Drills",
+      "used": true,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 45,
+      "name": "Holes",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 46,
+      "name": "Milling",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 47,
+      "name": "Measures",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 48,
+      "name": "Document",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 49,
+      "name": "Reference",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 50,
+      "name": "dxf",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 51,
+      "name": "DocumentTop",
+      "used": true,
+      "is_copper": false,
+      "visible": true
+    },
+    {
+      "number": 52,
+      "name": "DocumentBottom",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 53,
+      "name": "tGND_GNDA",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 54,
+      "name": "bGND_GNDA",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 56,
+      "name": "wert",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 57,
+      "name": "tCAD",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 58,
+      "name": "bCopper",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 59,
+      "name": "tCarbon",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 60,
+      "name": "bCarbon",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 61,
+      "name": "stand",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 88,
+      "name": "SimResults",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 89,
+      "name": "SimProbes",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 90,
+      "name": "Modules",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 91,
+      "name": "Nets",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 92,
+      "name": "Busses",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 93,
+      "name": "Pins",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 94,
+      "name": "Symbols",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 95,
+      "name": "Names",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 96,
+      "name": "Values",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 97,
+      "name": "Info",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 98,
+      "name": "Guide",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 99,
+      "name": "SpiceOrder",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 100,
+      "name": "Muster",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 101,
+      "name": "Patch_Top",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 102,
+      "name": "Vscore",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 103,
+      "name": "tMap",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 104,
+      "name": "Name",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 105,
+      "name": "tPlate",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 106,
+      "name": "bPlate",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 107,
+      "name": "Crop",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 108,
+      "name": "fp8",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 109,
+      "name": "fp9",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 110,
+      "name": "fp0",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 111,
+      "name": "111",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 112,
+      "name": "tSilk",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 113,
+      "name": "IDFDebug",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 114,
+      "name": "FRNTMAAT1",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 115,
+      "name": "FRNTMAAT2",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 116,
+      "name": "Patch_BOT",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 117,
+      "name": "BACKMAAT1",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 118,
+      "name": "Rect_Pads",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 119,
+      "name": "KAP_TEKEN",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 120,
+      "name": "KAP_MAAT1",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 121,
+      "name": "_tsilk",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 122,
+      "name": "_bsilk",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 123,
+      "name": "tTestmark",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 124,
+      "name": "bTestmark",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 125,
+      "name": "_tNames",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 126,
+      "name": "_bNames",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 127,
+      "name": "_tValues",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 128,
+      "name": "_bValues",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 129,
+      "name": "Mask",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 130,
+      "name": "130bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 131,
+      "name": "tAdjust",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 132,
+      "name": "bAdjust",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 133,
+      "name": "bottom_silk",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 134,
+      "name": "mbFinish",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 135,
+      "name": "mtGlue",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 136,
+      "name": "mbGlue",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 137,
+      "name": "mtTest",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 138,
+      "name": "mbTest",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 139,
+      "name": "mtKeepout",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 140,
+      "name": "mbKeepout",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 141,
+      "name": "mtRestrict",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 142,
+      "name": "mbRestrict",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 143,
+      "name": "mvRestrict",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 144,
+      "name": "Drill_legend",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 145,
+      "name": "DrillLegend_01-16",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 146,
+      "name": "mMilling",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 147,
+      "name": "mMeasures",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 148,
+      "name": "mDocument",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 149,
+      "name": "mReference",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 150,
+      "name": "Notes",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 151,
+      "name": "HeatSink",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 152,
+      "name": "_bDocu",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 153,
+      "name": "FabDoc1",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 154,
+      "name": "FabDoc2",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 155,
+      "name": "FabDoc3",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 156,
+      "name": "gesam-Maß",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 157,
+      "name": "FaceMchng",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 158,
+      "name": "FaceMMeas",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 159,
+      "name": "Geh-Bear2",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 160,
+      "name": "Topologie",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 161,
+      "name": "tomplace2",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 166,
+      "name": "AntennaArea",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 168,
+      "name": "4mmHeightArea",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 191,
+      "name": "mNets",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 192,
+      "name": "mBusses",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 193,
+      "name": "mPins",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 194,
+      "name": "mSymbols",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 195,
+      "name": "mNames",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 196,
+      "name": "mValues",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 199,
+      "name": "Contour",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 200,
+      "name": "200bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 201,
+      "name": "201bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 202,
+      "name": "202bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 203,
+      "name": "203bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 204,
+      "name": "204bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 205,
+      "name": "205bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 206,
+      "name": "206bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 207,
+      "name": "207bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 208,
+      "name": "208bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 209,
+      "name": "209bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 210,
+      "name": "210bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 211,
+      "name": "211bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 212,
+      "name": "212bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 213,
+      "name": "213bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 214,
+      "name": "214bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 215,
+      "name": "215bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 216,
+      "name": "216bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 217,
+      "name": "217bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 218,
+      "name": "218bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 219,
+      "name": "219bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 220,
+      "name": "220bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 221,
+      "name": "221bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 222,
+      "name": "222bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 223,
+      "name": "223bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 224,
+      "name": "224bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 225,
+      "name": "225bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 226,
+      "name": "226bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 227,
+      "name": "227bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 228,
+      "name": "228bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 229,
+      "name": "229bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 230,
+      "name": "230bmp",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 231,
+      "name": "Eagle3D_PG1",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 232,
+      "name": "Eagle3D_PG2",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 233,
+      "name": "Eagle3D_PG3",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 248,
+      "name": "Housing",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 249,
+      "name": "Edge",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 250,
+      "name": "Descript",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 251,
+      "name": "SMDround",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 252,
+      "name": "BR-BS",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 253,
+      "name": "Extra",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 254,
+      "name": "cooling",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 255,
+      "name": "routoute",
+      "used": false,
+      "is_copper": false,
+      "visible": false
+    },
+    {
+      "number": 257,
+      "name": "Route17",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 258,
+      "name": "Route18",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 259,
+      "name": "Route19",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 260,
+      "name": "Route20",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 261,
+      "name": "Route21",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 262,
+      "name": "Route22",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 263,
+      "name": "Route23",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 264,
+      "name": "Route24",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 265,
+      "name": "Route25",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 266,
+      "name": "Route26",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 267,
+      "name": "Route27",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 268,
+      "name": "Route28",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 269,
+      "name": "Route29",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 270,
+      "name": "Route30",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 271,
+      "name": "Route31",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 272,
+      "name": "Route32",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 273,
+      "name": "Route33",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 274,
+      "name": "Route34",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 275,
+      "name": "Route35",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 276,
+      "name": "Route36",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 277,
+      "name": "Route37",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 278,
+      "name": "Route38",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 279,
+      "name": "Route39",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 280,
+      "name": "Route40",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 281,
+      "name": "Route41",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 282,
+      "name": "Route42",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 283,
+      "name": "Route43",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 284,
+      "name": "Route44",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 285,
+      "name": "Route45",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 286,
+      "name": "Route46",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 287,
+      "name": "Route47",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 288,
+      "name": "Route48",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 289,
+      "name": "Route49",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 290,
+      "name": "Route50",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 291,
+      "name": "Route51",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 292,
+      "name": "Route52",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 293,
+      "name": "Route53",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 294,
+      "name": "Route54",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 295,
+      "name": "Route55",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 296,
+      "name": "Route56",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 297,
+      "name": "Route57",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 298,
+      "name": "Route58",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 299,
+      "name": "Route59",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 300,
+      "name": "Route60",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 301,
+      "name": "Route61",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 302,
+      "name": "Route62",
+      "used": false,
+      "is_copper": true,
+      "visible": false
+    },
+    {
+      "number": 303,
+      "name": "POWER",
+      "used": true,
+      "is_copper": true,
+      "visible": true
+    },
+    {
+      "number": 304,
+      "name": "Bottom",
+      "used": true,
+      "is_copper": true,
+      "visible": true
+    }
+  ],
+  "copper_stack": [
+    {
+      "index": 0,
+      "position": "top",
+      "layer_number": 1,
+      "layer_name": "Top",
+      "copper_oz": null
+    },
+    {
+      "index": 1,
+      "position": "inner",
+      "layer_number": 2,
+      "layer_name": "GND",
+      "copper_oz": null
+    },
+    {
+      "index": 2,
+      "position": "inner",
+      "layer_number": 303,
+      "layer_name": "POWER",
+      "copper_oz": null
+    },
+    {
+      "index": 3,
+      "position": "bottom",
+      "layer_number": 304,
+      "layer_name": "Bottom",
+      "copper_oz": null
+    }
+  ],
+  "copper_layer_count": 4,
+  "board_description": "",
+  "design_rule_note": "Per-layer copper thickness and dielectric material are not exposed by the Fusion API (nor to ULPs: they live in the design rules). Copper weight can be given in copper.json in the export folder; see copper_weight_source.",
+  "copper_weight_source": "unknown: the Fusion API does not expose layer copper thickness; write copper.json in the export folder, e.g. {\"default_oz\": 1, \"layers\": {\"Bottom\": 2}}"
+}

@@ -1,0 +1,316 @@
+{
+  "nets": {
+    "!NRST": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "5V0": {
+      "is_power": true,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "9V0": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "9V0_SENSE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "BUTTON_SENSE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "GND": {
+      "is_power": false,
+      "is_ground": true,
+      "is_clock": false
+    },
+    "LED_HIGH": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "LED_LOW": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "LED_MEDIUM": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "LED_PURGE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "M-": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "MOTOR_ENABLE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$2": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$5": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$6": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$7": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$8": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$9": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$15": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "PS_ENABLE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "PS_SW": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "RX": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "SWIM": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "TX": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    }
+  },
+  "sch_packages": {
+    "+": "TPTHRU-1.0",
+    "-": "TPTHRU-1.0",
+    "C1": "C-0603",
+    "C2": "C-0603",
+    "C3": "C-0603",
+    "C4": "C-0603",
+    "C5": "C-0603",
+    "C6": "C-0603",
+    "D1": "D-SOD123",
+    "D2": "D-SOD123",
+    "D3": "DO-214AC(SMA)",
+    "D4": "SP3010-04UTG",
+    "D5": "D-SOD323",
+    "D6": "DO-214AC(SMA)",
+    "J1": "MOLEX_52271-0679",
+    "J7": "1X04",
+    "JP": "TAG-CONNECT_TC2050-IDC-NL-BORDERLESS",
+    "L2": "L-SMD-7.3X6.6",
+    "M+": "TPTHRU-SLOT-1-3",
+    "M-": "TPTHRU-SLOT-1-3",
+    "Q3": "8-POWERVDFN",
+    "R1": "R-0603",
+    "R2": "R-0603",
+    "R3": "R-0603",
+    "R4": "R-0603",
+    "R5": "R-0603",
+    "R6": "EXB38V",
+    "R7": "R-0603",
+    "R8": "R-0603",
+    "R9": "R-0603",
+    "R13": "R-0603",
+    "U1": "20-TSSOP",
+    "U2": "SOT95P280X145-6N"
+  },
+  "signals": {
+    "!NRST": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "5V0": {
+      "is_power": true,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "9V0": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "9V0_SENSE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "BUTTON_SENSE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "GND": {
+      "is_power": false,
+      "is_ground": true,
+      "is_clock": false
+    },
+    "LED_HIGH": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "LED_LOW": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "LED_MEDIUM": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "LED_PURGE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "M-": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "MOTOR_ENABLE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$2": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$5": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$6": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$7": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$8": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$9": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "N$15": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "PS_ENABLE": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "PS_SW": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "RX": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "SWIM": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    },
+    "TX": {
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false
+    }
+  },
+  "brd_packages": {
+    "+": "TPTHRU-1.0",
+    "-": "TPTHRU-1.0",
+    "C1": "C-0603",
+    "C2": "C-0603",
+    "C3": "C-0603",
+    "C4": "C-0603",
+    "C5": "C-0603",
+    "C6": "C-0603",
+    "D1": "D-SOD123",
+    "D2": "D-SOD123",
+    "D3": "DO-214AC(SMA)",
+    "D4": "SP3010-04UTG",
+    "D5": "D-SOD323",
+    "D6": "DO-214AC(SMA)",
+    "J1": "MOLEX_52271-0679",
+    "J7": "1X04",
+    "JP": "TAG-CONNECT_TC2050-IDC-NL-BORDERLESS",
+    "L2": "L-SMD-7.3X6.6",
+    "M+": "TPTHRU-SLOT-1-3",
+    "M-": "TPTHRU-SLOT-1-3",
+    "Q3": "8-POWERVDFN",
+    "R1": "R-0603",
+    "R2": "R-0603",
+    "R3": "R-0603",
+    "R4": "R-0603",
+    "R5": "R-0603",
+    "R6": "EXB38V",
+    "R7": "R-0603",
+    "R8": "R-0603",
+    "R9": "R-0603",
+    "R13": "R-0603",
+    "U1": "20-TSSOP",
+    "U2": "SOT95P280X145-6N"
+  }
+}

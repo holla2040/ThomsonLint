@@ -60,6 +60,7 @@ class AttrBridge:
             return {"items": []}
         flt = obj.get("filters")
         if flt:
+            assert flt == [{"property": "part_object_id", "op": "eq", "value": flt[0]["value"]}]
             return {"items": [r for r in self.rows
                               if r["part_object_id"] == flt[0]["value"]]}
         return {"items": [] if self.filtered_only else list(self.rows)}
@@ -78,13 +79,17 @@ def test_attributes_come_from_part_attribute_on_1_23():
 
 def test_attributes_fall_back_to_the_old_entity_on_older_builds():
     exp = fx.Exporter(AttrBridge({"electronics.Attribute"}))
-    assert len(exp._read_part_attributes(PARTS)) == 2
+    rows = exp._read_part_attributes(PARTS)
+    assert sorted((r["part_object_id"], r["name"], r["value"]) for r in rows) == [
+        (11, "LCSC", "C1"), (12, "DNP", "1")]
     assert exp.attribute_entity == "electronics.Attribute"
 
 
 def test_attributes_under_a_part_filter_only():
     exp = fx.Exporter(AttrBridge({"electronics.PartAttribute"}, filtered_only=True))
-    assert len(exp._read_part_attributes(PARTS)) == 2
+    rows = exp._read_part_attributes(PARTS)
+    assert sorted((r["part_object_id"], r["name"], r["value"]) for r in rows) == [
+        (11, "LCSC", "C1"), (12, "DNP", "1")]
 
 
 def test_no_attribute_entity_warns_and_carries_on(capsys):

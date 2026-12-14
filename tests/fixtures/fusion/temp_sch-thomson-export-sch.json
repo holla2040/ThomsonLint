@@ -1,0 +1,1465 @@
+{
+  "thomsonlint_version": "1.0",
+  "export_date": "12/14/2026 03:41 PM",
+  "mode": "schematic",
+  "project": {
+    "name": "temp sch.sch",
+    "variant": "''",
+    "sheets": 2,
+    "document": {
+      "name": "temp sch",
+      "unsaved_changes": false,
+      "version": 3,
+      "latest_version": 3,
+      "saved_at": "2026-12-13T20:43:01Z",
+      "saved_by": "Fixture",
+      "file_id": "sch-file_id",
+      "version_id": "sch-version_id",
+      "project": "tmp",
+      "design": {
+        "name": "temp project",
+        "version": 3,
+        "latest_version": 3,
+        "saved_at": "2026-12-13T20:43:08Z",
+        "saved_by": "Fixture",
+        "file_id": "design-file_id",
+        "version_id": "design-version_id"
+      },
+      "available": true,
+      "read_source": "temp sch",
+      "read_source_matches": true,
+      "unsaved_changes_at_end": false
+    }
+  },
+  "components": [
+    {
+      "ref": "U1",
+      "value": "IC-CPU-STM8S003F3P6TR",
+      "package": "20-TSSOP",
+      "device": "IC-CPU-STM8S003F3P6TR",
+      "description": "IC MCU 8BIT 8KB FLASH 20TSSOP",
+      "populate": true,
+      "type": "IC",
+      "attributes": {
+        "PACKAGE": "20-TSSOP",
+        "LCSC": "C52717",
+        "MPN": "STM8S003F3P6TR",
+        "MANUFACTURER": "STMicroelectronics",
+        "DIGIKEY_PART_NUMBER": "497-18051-2-ND",
+        "CREATED_BY": "fixture"
+      }
+    },
+    {
+      "ref": "M+",
+      "value": "",
+      "package": "TPTHRU-SLOT-1-3",
+      "device": "TESTPOINTSLOT-1.3",
+      "description": "",
+      "populate": false,
+      "type": "other",
+      "attributes": {
+        "PACKAGE": "",
+        "DNP": "1"
+      }
+    },
+    {
+      "ref": "M-",
+      "value": "",
+      "package": "TPTHRU-SLOT-1-3",
+      "device": "TESTPOINTSLOT-1.3",
+      "description": "",
+      "populate": false,
+      "type": "other",
+      "attributes": {
+        "PACKAGE": "",
+        "DNP": "1"
+      }
+    },
+    {
+      "ref": "C3",
+      "value": ".1u",
+      "package": "C-0603",
+      "device": "C-0603",
+      "description": "",
+      "populate": true,
+      "type": "capacitor",
+      "attributes": {
+        "LCSC": "C14663",
+        "MPN": "CC0603KRX7R9BB104",
+        "MANUFACTURER": "YAGEO"
+      }
+    },
+    {
+      "ref": "R13",
+      "value": "220",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C22962",
+        "MPN": "0603WAF2200T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "R1",
+      "value": "22k",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "ZZTEST": "fixture",
+        "LCSC": "C31850",
+        "MPN": "0603WAF2202T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "C1",
+      "value": "1u",
+      "package": "C-0603",
+      "device": "C-0603",
+      "description": "",
+      "populate": true,
+      "type": "capacitor",
+      "attributes": {
+        "LCSC": "C15849",
+        "MPN": "CL10A105KB8NNNC",
+        "MANUFACTURER": "Samsung Electro-Mechanics"
+      }
+    },
+    {
+      "ref": "J7",
+      "value": "",
+      "package": "1X04",
+      "device": "CONN-04-0.1",
+      "description": "",
+      "populate": false,
+      "type": "connector",
+      "attributes": {
+        "LCSC": "C2691448",
+        "MPN": "PZ254V-11-04P",
+        "MANUFACTURER": "XFCN",
+        "DNP": "1"
+      }
+    },
+    {
+      "ref": "U2",
+      "value": "MT3608",
+      "package": "SOT95P280X145-6N",
+      "device": "VREG-MT3608",
+      "description": "Check availability",
+      "populate": true,
+      "type": "IC",
+      "attributes": {
+        "PACKAGE": "Package ",
+        "MP": "MT3608",
+        "DESCRIPTION": "                                                      High Efficiency 1.2MHz 2A Step Up Converter                                              ",
+        "AVAILABILITY": "Not in stock",
+        "LCSC": "C84817",
+        "MPN": "MT3608",
+        "MANUFACTURER": "XI'AN Aerosemi Tech",
+        "PRICE": "fixture",
+        "CHECK_PRICES": "fixture",
+        "SNAPEDA_LINK": "fixture",
+        "MF": "Aerosemi Technology Co., Ltd"
+      }
+    },
+    {
+      "ref": "Q3",
+      "value": "FET-NCH",
+      "package": "8-POWERVDFN",
+      "device": "FET-NCH",
+      "description": "",
+      "populate": true,
+      "type": "transistor",
+      "attributes": {
+        "LCSC": "C315567",
+        "MPN": "AON7544",
+        "MANUFACTURER": "AOS"
+      }
+    },
+    {
+      "ref": "D2",
+      "value": "DSS34",
+      "package": "D-SOD123",
+      "device": "DIODE-1206-SOD123",
+      "description": "",
+      "populate": true,
+      "type": "diode",
+      "attributes": {
+        "LCSC": "C5380710",
+        "MPN": "DSS34",
+        "MANUFACTURER": "FUXINSEMI"
+      }
+    },
+    {
+      "ref": "R2",
+      "value": "22k",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C31850",
+        "MPN": "0603WAF2202T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "J1",
+      "value": "CONN-06-FPC-1.0MM-52271-0679",
+      "package": "MOLEX_52271-0679",
+      "device": "CONN-06-FPC-1.0MM-52271-0679",
+      "description": "Check availability",
+      "populate": true,
+      "type": "connector",
+      "attributes": {
+        "PACKAGE": "None",
+        "MP": "52271-0679",
+        "DESCRIPTION": "                                                      FFC/FPC SMT SER 1mm Pitch 6Way RightAngle SMT Female FPC Conn,ZIF Bottom Contact | Molex Incorporated 52271-0679                                              ",
+        "LCSC": "C49166832",
+        "AVAILABILITY": "In Stock",
+        "MPN": "HC-FPC-1.0-6P-FH20",
+        "MANUFACTURER": "Hong Cheng",
+        "PRICE": "fixture",
+        "CHECK_PRICES": "fixture",
+        "SNAPEDA_LINK": "fixture",
+        "MF": "Molex"
+      }
+    },
+    {
+      "ref": "L2",
+      "value": "22uH",
+      "package": "L-SMD-7.3X6.6",
+      "device": "INDUCTOR-7.3X6.6",
+      "description": "",
+      "populate": true,
+      "type": "inductor",
+      "attributes": {
+        "PACKAGE": "",
+        "ALT_LCSC": "C207843",
+        "LCSC": "C128694",
+        "MPN": "SMMS0630-220M",
+        "MANUFACTURER": "Shun Xiang Nuo Elec",
+        "ALT_MPN": "SLO0630H220MTT"
+      }
+    },
+    {
+      "ref": "-",
+      "value": "",
+      "package": "TPTHRU-1.0",
+      "device": "TESTPOINTTHRU-1.0",
+      "description": "",
+      "populate": false,
+      "type": "other",
+      "attributes": {
+        "PACKAGE": "",
+        "DNP": "1"
+      }
+    },
+    {
+      "ref": "+",
+      "value": "",
+      "package": "TPTHRU-1.0",
+      "device": "TESTPOINTTHRU-1.0",
+      "description": "",
+      "populate": false,
+      "type": "other",
+      "attributes": {
+        "PACKAGE": "",
+        "DNP": "1"
+      }
+    },
+    {
+      "ref": "C2",
+      "value": "22u",
+      "package": "C-0603",
+      "device": "C-0603",
+      "description": "",
+      "populate": true,
+      "type": "capacitor",
+      "attributes": {
+        "LCSC": "C2762594",
+        "MPN": "CL10A226MO7JZNC",
+        "MANUFACTURER": "Samsung Electro-Mechanics"
+      }
+    },
+    {
+      "ref": "C4",
+      "value": "22u",
+      "package": "C-0603",
+      "device": "C-0603",
+      "description": "",
+      "populate": true,
+      "type": "capacitor",
+      "attributes": {
+        "LCSC": "C2762594",
+        "MPN": "CL10A226MO7JZNC",
+        "MANUFACTURER": "Samsung Electro-Mechanics"
+      }
+    },
+    {
+      "ref": "R3",
+      "value": "309K",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C2999532",
+        "MPN": "FRC0603F3093TS",
+        "MANUFACTURER": "FOJAN"
+      }
+    },
+    {
+      "ref": "R4",
+      "value": "22k",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C31850",
+        "MPN": "0603WAF2202T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "D3",
+      "value": "SS34",
+      "package": "DO-214AC(SMA)",
+      "device": "DIODE-SCHOTTKY-DO214AC",
+      "description": "",
+      "populate": true,
+      "type": "diode",
+      "attributes": {
+        "LCSC": "C2837271",
+        "MPN": "SS34",
+        "MANUFACTURER": "JSMSEMI"
+      }
+    },
+    {
+      "ref": "R5",
+      "value": "22k",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C31850",
+        "MPN": "0603WAF2202T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "D1",
+      "value": "SMF7.0A",
+      "package": "D-SOD123",
+      "device": "PROTECTION-TVS-SOD-123",
+      "description": "TVS Array",
+      "populate": true,
+      "type": "TVS",
+      "attributes": {
+        "LCSC": "C123794",
+        "MPN": "SMF7.0A",
+        "MANUFACTURER": "R+O"
+      }
+    },
+    {
+      "ref": "C5",
+      "value": "1u",
+      "package": "C-0603",
+      "device": "C-0603",
+      "description": "",
+      "populate": true,
+      "type": "capacitor",
+      "attributes": {
+        "LCSC": "C15849",
+        "MPN": "CL10A105KB8NNNC",
+        "MANUFACTURER": "Samsung Electro-Mechanics"
+      }
+    },
+    {
+      "ref": "C6",
+      "value": ".1u",
+      "package": "C-0603",
+      "device": "C-0603",
+      "description": "",
+      "populate": true,
+      "type": "capacitor",
+      "attributes": {
+        "LCSC": "C14663",
+        "MPN": "CC0603KRX7R9BB104",
+        "MANUFACTURER": "YAGEO"
+      }
+    },
+    {
+      "ref": "R8",
+      "value": "10k",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C2906982",
+        "MPN": "FRC0603F1002TS",
+        "MANUFACTURER": "FOJAN"
+      }
+    },
+    {
+      "ref": "R7",
+      "value": "22k",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C31850",
+        "MPN": "0603WAF2202T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "D5",
+      "value": "BZT52C4V7S",
+      "package": "D-SOD323",
+      "device": "ZENER-SOD323",
+      "description": "Zener",
+      "populate": true,
+      "type": "zener",
+      "attributes": {
+        "LCSC": "C19077439",
+        "MPN": "BZT52C4V7S",
+        "MANUFACTURER": "hongjiacheng"
+      }
+    },
+    {
+      "ref": "R6",
+      "value": "220",
+      "package": "EXB38V",
+      "device": "R-ARRAY-4-EXB38V",
+      "description": "Chip Resistor Array - 4",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C29719",
+        "MPN": "4D03WGJ0221T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "R9",
+      "value": "22k",
+      "package": "R-0603",
+      "device": "R-0603",
+      "description": "",
+      "populate": true,
+      "type": "resistor",
+      "attributes": {
+        "LCSC": "C31850",
+        "MPN": "0603WAF2202T5E",
+        "MANUFACTURER": "UNI-ROYAL"
+      }
+    },
+    {
+      "ref": "D4",
+      "value": "TPSP3010-04UTG",
+      "package": "SP3010-04UTG",
+      "device": "TVS-SP3010-04UTG",
+      "description": "",
+      "populate": true,
+      "type": "diode",
+      "attributes": {
+        "PACKAGE": "10-µDFN (2.5x1.0) ",
+        "VENDOR": "LCSC",
+        "LCSC": "C970025",
+        "VPN": "C970025",
+        "MPN": "SP3010-04UTG",
+        "MANUFACTURER": "Littelfuse Inc.",
+        "CATEGORY_L2": "",
+        "CATEGORY_L1": "",
+        "DATASHEET": "fixture"
+      }
+    },
+    {
+      "ref": "JP",
+      "value": "",
+      "package": "TAG-CONNECT_TC2050-IDC-NL-BORDERLESS",
+      "device": "TC2050-IDC-NL-B-BL",
+      "description": "",
+      "populate": false,
+      "type": "connector",
+      "attributes": {
+        "PACKAGE": "",
+        "VENDOR": "",
+        "VPN": "",
+        "MPN": "",
+        "MANUFACTURER": "",
+        "DNP": "1",
+        "CATEGORY_L2": "",
+        "CATEGORY_L1": "",
+        "DATASHEET": "fixture"
+      }
+    },
+    {
+      "ref": "D6",
+      "value": "",
+      "package": "DO-214AC(SMA)",
+      "device": "ZENER-DO-214AC(SMB)",
+      "description": "Zener",
+      "populate": true,
+      "type": "zener",
+      "attributes": {
+        "LCSC": "C19077482",
+        "MPN": "1SMA4744A",
+        "MANUFACTURER": "Hongjiacheng"
+      }
+    }
+  ],
+  "nets": [
+    {
+      "name": "GND",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": true,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "U1",
+          "pin": "VSS",
+          "direction": "PWR"
+        },
+        {
+          "part": "C3",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "R9",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "Q3",
+          "pin": "S",
+          "direction": "PAS"
+        },
+        {
+          "part": "D6",
+          "pin": "A",
+          "direction": "IO"
+        },
+        {
+          "part": "C1",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "J7",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "U2",
+          "pin": "GND",
+          "direction": "PWR"
+        },
+        {
+          "part": "R2",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "-",
+          "pin": "P$1",
+          "direction": "IO"
+        },
+        {
+          "part": "C2",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "C4",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "R4",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "R5",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "D1",
+          "pin": "1",
+          "direction": "IO"
+        },
+        {
+          "part": "J1",
+          "pin": "7",
+          "direction": "PAS"
+        },
+        {
+          "part": "C5",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "R8",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "C6",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "D5",
+          "pin": "A",
+          "direction": "IO"
+        },
+        {
+          "part": "D4",
+          "pin": "3",
+          "direction": "IO"
+        },
+        {
+          "part": "JP",
+          "pin": "5",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "5V0",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": true,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": "5V",
+      "pins": [
+        {
+          "part": "C3",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "VDD",
+          "direction": "PWR"
+        },
+        {
+          "part": "R1",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "J7",
+          "pin": "4",
+          "direction": "PAS"
+        },
+        {
+          "part": "+",
+          "pin": "P$1",
+          "direction": "IO"
+        },
+        {
+          "part": "U2",
+          "pin": "IN",
+          "direction": "IN"
+        },
+        {
+          "part": "C2",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "L2",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "J1",
+          "pin": "6",
+          "direction": "PAS"
+        },
+        {
+          "part": "JP",
+          "pin": "9",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "M-",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "D2",
+          "pin": "A",
+          "direction": "IO"
+        },
+        {
+          "part": "Q3",
+          "pin": "D",
+          "direction": "PAS"
+        },
+        {
+          "part": "M-",
+          "pin": "P$1",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "N$2",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R13",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "R9",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "Q3",
+          "pin": "G",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "MOTOR_ENABLE",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R13",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "PD3(HS)/AIN4/TIM2_CH2/ADC_ETR",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "SWIM",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "J7",
+          "pin": "3",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "PD1(HS)/SWIM",
+          "direction": "IO"
+        },
+        {
+          "part": "JP",
+          "pin": "3",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "!NRST",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "J7",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "R1",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "C1",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "NRST",
+          "direction": "IO"
+        },
+        {
+          "part": "JP",
+          "pin": "1",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "9V0",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "D2",
+          "pin": "C",
+          "direction": "IO"
+        },
+        {
+          "part": "M+",
+          "pin": "P$1",
+          "direction": "IO"
+        },
+        {
+          "part": "D6",
+          "pin": "C",
+          "direction": "IO"
+        },
+        {
+          "part": "D3",
+          "pin": "C",
+          "direction": "PAS"
+        },
+        {
+          "part": "C4",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "R3",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "R7",
+          "pin": "2",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "BUTTON_SENSE",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R5",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "D1",
+          "pin": "2",
+          "direction": "IO"
+        },
+        {
+          "part": "U1",
+          "pin": "PB4(T)/I2C_SCL[ADC_ETR]",
+          "direction": "IO"
+        },
+        {
+          "part": "J1",
+          "pin": "1",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "PS_ENABLE",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R2",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "PC3(HS)/TIM1_CH3[TLI][TIM1_CH1N]",
+          "direction": "IO"
+        },
+        {
+          "part": "U2",
+          "pin": "EN",
+          "direction": "IN"
+        }
+      ]
+    },
+    {
+      "name": "PS_SW",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "U2",
+          "pin": "SW",
+          "direction": "OUT"
+        },
+        {
+          "part": "D3",
+          "pin": "A",
+          "direction": "PAS"
+        },
+        {
+          "part": "L2",
+          "pin": "1",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "N$6",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "U2",
+          "pin": "FB",
+          "direction": "IN"
+        },
+        {
+          "part": "R3",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "R4",
+          "pin": "2",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "LED_LOW",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "5",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "PC5(HS)/SPI_SCK[TIM2_CH1]",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "LED_MEDIUM",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "6",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "PC6(HS)/SPI_MOSI[TIM1_CH1]",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "LED_HIGH",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "7",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "PC7(HS)/SPI_MISO[TIM1_CH2]",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "LED_PURGE",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "8",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "PD2(HS)/AIN3/[TIM2_CH3]",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "N$15",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "C5",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "U1",
+          "pin": "VCAP",
+          "direction": "PWR"
+        }
+      ]
+    },
+    {
+      "name": "9V0_SENSE",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "C6",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "R8",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "R7",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "D5",
+          "pin": "C",
+          "direction": "IO"
+        },
+        {
+          "part": "U1",
+          "pin": "PC4(HS)/TIM1_CH4/CLK_CCO/AIN2/[TIM1_CH2N]",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "N$5",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "4",
+          "direction": "PAS"
+        },
+        {
+          "part": "J1",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "D4",
+          "pin": "5",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "N$7",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "3",
+          "direction": "PAS"
+        },
+        {
+          "part": "J1",
+          "pin": "3",
+          "direction": "PAS"
+        },
+        {
+          "part": "D4",
+          "pin": "4",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "N$8",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "2",
+          "direction": "PAS"
+        },
+        {
+          "part": "J1",
+          "pin": "4",
+          "direction": "PAS"
+        },
+        {
+          "part": "D4",
+          "pin": "2",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "N$9",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "R6",
+          "pin": "1",
+          "direction": "PAS"
+        },
+        {
+          "part": "J1",
+          "pin": "5",
+          "direction": "PAS"
+        },
+        {
+          "part": "D4",
+          "pin": "1",
+          "direction": "IO"
+        }
+      ]
+    },
+    {
+      "name": "TX",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "U1",
+          "pin": "UART1_TX/AIN5/(HS)PD5",
+          "direction": "IO"
+        },
+        {
+          "part": "JP",
+          "pin": "2",
+          "direction": "PAS"
+        }
+      ]
+    },
+    {
+      "name": "RX",
+      "class": {
+        "name": "default",
+        "width_mm": 0.0,
+        "clearance_mm": null
+      },
+      "is_power": false,
+      "is_ground": false,
+      "is_clock": false,
+      "is_differential": false,
+      "diff_pair_partner": null,
+      "voltage_guess": null,
+      "pins": [
+        {
+          "part": "U1",
+          "pin": "UART1_RX/AIN6/(HS)PD6",
+          "direction": "IO"
+        },
+        {
+          "part": "JP",
+          "pin": "6",
+          "direction": "PAS"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "sheet": 1,
+      "text": "Fixture note 1\nsecond line",
+      "layer": 97,
+      "x_mm": 226.06,
+      "y_mm": 208.28
+    },
+    {
+      "sheet": 1,
+      "text": "Fixture note 2",
+      "layer": 91,
+      "x_mm": 135.128,
+      "y_mm": 203.2
+    },
+    {
+      "sheet": 1,
+      "text": "Fixture note 3",
+      "layer": 97,
+      "x_mm": 204.47,
+      "y_mm": 133.858
+    },
+    {
+      "sheet": 1,
+      "text": "Fixture note 4\nsecond line",
+      "layer": 97,
+      "x_mm": 10.16,
+      "y_mm": 68.58
+    },
+    {
+      "sheet": 1,
+      "text": "Fixture note 5\nsecond line",
+      "layer": 97,
+      "x_mm": 129.54,
+      "y_mm": 58.42
+    }
+  ],
+  "analysis": {
+    "power_nets": [
+      "5V0"
+    ],
+    "ground_nets": [
+      "GND"
+    ],
+    "differential_pairs": [],
+    "clock_nets": [],
+    "floating_inputs": [
+      {
+        "part": "U2",
+        "pin": "FB"
+      }
+    ],
+    "single_pin_nets": []
+  }
+}

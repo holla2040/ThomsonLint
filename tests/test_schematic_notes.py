@@ -42,7 +42,8 @@ def test_sorted_by_sheet_then_top_to_bottom():
     rows = [text(1, "s2", sheet=20, y=100),
             text(2, "s1 low", y=10),
             text(3, "s1 high", y=90),
+            text(5, "left", y=90, x=-10),
             text(4, "unknown sheet", sheet=99)]
     got = fx.schematic_notes(rows, SHEETS)
-    assert [n["text"] for n in got] == ["s1 high", "s1 low", "s2", "unknown sheet"]
+    assert [n["text"] for n in got] == ["left", "s1 high", "s1 low", "s2", "unknown sheet"]
     assert got[-1]["sheet"] is None

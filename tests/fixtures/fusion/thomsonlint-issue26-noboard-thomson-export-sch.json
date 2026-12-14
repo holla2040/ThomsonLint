@@ -1,0 +1,42 @@
+{
+  "thomsonlint_version": "1.0",
+  "export_date": "12/5/2026 11:54 PM",
+  "mode": "schematic",
+  "project": {
+    "name": "thomsonlint-issue26-noboard.sch",
+    "variant": "''",
+    "sheets": 1,
+    "document": {
+      "name": "thomsonlint-issue26-noboard",
+      "unsaved_changes": false,
+      "version": 1,
+      "latest_version": 1,
+      "saved_at": "2026-12-06T06:54:17Z",
+      "saved_by": "Fixture",
+      "file_id": "sch-file_id",
+      "version_id": "sch-version_id",
+      "project": "tmp",
+      "design": {
+        "name": "thomsonlint-issue26-noboard",
+        "version": 1,
+        "latest_version": 1,
+        "saved_at": "2026-12-06T06:54:27Z",
+        "saved_by": "Fixture",
+        "file_id": "design-file_id",
+        "version_id": "design-version_id"
+      },
+      "available": true,
+      "unsaved_changes_at_end": false
+    }
+  },
+  "components": [],
+  "nets": [],
+  "analysis": {
+    "power_nets": [],
+    "ground_nets": [],
+    "differential_pairs": [],
+    "clock_nets": [],
+    "floating_inputs": [],
+    "single_pin_nets": []
+  }
+}

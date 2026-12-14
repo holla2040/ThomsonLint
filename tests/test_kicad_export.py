@@ -24,9 +24,13 @@ statistics collapsed to zero.  These tests fail loudly if that returns.
 
 import importlib.util
 import math
+import json
+import subprocess
+from pathlib import Path
 import os
 import sys
 import tempfile
+from unittest.mock import patch
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _EXPORT_PY = os.path.join(_HERE, os.pardir, "tools", "kicad-export.py")
@@ -146,12 +150,11 @@ def test_kicad10():
     check(pad_nets == {"1": "VCC", "2": "GND"},
           f"pads resolve to names, got {pad_nets}")
 
-    # Every pad/segment/via ordinal must be a real (non-zero) synthesized id.
-    all_ids = ([p["net_id"] for f in bd["footprints"] for p in f["pads"]]
-               + [s["net_id"] for s in bd["segments"]]
-               + [v["net_id"] for v in bd["vias"]])
-    check(all(i != 0 for i in all_ids),
-          f"no name-only ref collapses to net_id 0, got {all_ids}")
+    for rows, expected in [
+        (bd["footprints"][0]["pads"], ["VCC", "GND"]),
+        (bd["segments"], ["VCC", "VCC"]), (bd["vias"], ["VCC"]), (bd["zones"], ["GND"]),
+    ]:
+        check([bd["nets"][r["net_id"]] for r in rows] == expected, f"net IDs resolve to {expected}")
 
     sig = {s["name"]: s for s in kx.compute_signal_stats(
         bd["segments"], bd["vias"], bd["nets"])}
@@ -189,6 +192,8 @@ def test_pad_transform():
     check(pos["R3"] == (9.0, 10.0), f"back side: stored (-1,0) -> (9, 10), got {pos['R3']}")
 
 
+@patch.object(kx, "POWER_SYMBOL_NETS", set())
+@patch.object(kx, "NET_CLASS_PATTERNS", [])
 def test_classification_and_nets():
     print("Net and part classification:")
     check(kx.is_power_net("V3P3"), "V3P3 is a power net")
@@ -203,8 +208,7 @@ def test_classification_and_nets():
     kx.NET_CLASS_PATTERNS[:] = [("*USART*1*", "DEBUG"), ("/BAT*", "BAT")]
     check(kx.net_class_for("USART1_TX", {}) == "DEBUG", "pattern *USART*1* -> DEBUG")
     check(kx.net_class_for("BAT_MEAS", {}) == "BAT", "pattern /BAT* matches local net")
-    check(kx.net_class_for("GND", {"GND": "GND"}) == "GND", "explicit assignment wins")
-    kx.NET_CLASS_PATTERNS.clear()
+    check(kx.net_class_for("USART1_TX", {"USART1_TX": "BUS"}) == "BUS", "explicit assignment wins")
 
 
 # Geometry: a 20x10 board with a 2 mm notch in the top edge (x 8..12), a pad
@@ -345,6 +349,31 @@ def test_arcs_pad_layers_vias_in_pads():
           f"via holes name their pad, got {[h.get('in_pad') for h in holes]}")
 
 
+def test_schematic_and_board_cli():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        pro = root / "tiny.kicad_pro"
+        pro.write_text("{}")
+        pro.with_suffix(".kicad_pcb").write_text(KICAD9_PCB)
+        pro.with_suffix(".kicad_sch").write_text("""
+(kicad_sch (uuid root) (sheet (uuid sub) (property "Sheetfile" "sub.kicad_sch")))""")
+        (root / "sub.kicad_sch").write_text("""
+(kicad_sch (uuid sub)
+  (symbol (lib_id "Device:R") (dnp yes)
+    (property "Value" "10k") (property "Footprint" "R:R_0603")
+    (instances (project "tiny" (path "/root/sub" (reference "R1") (unit 1))))))""")
+        subprocess.run([sys.executable, _EXPORT_PY, str(pro), "-o", folder], check=True)
+        sch = json.loads((root / "tiny-thomson-export-sch.json").read_bytes())
+        board = json.loads((root / "tiny-thomson-export-brd.json").read_bytes())
+        check(sch["project"]["sheets_count"] == 2, "hierarchical sheets counted")
+        part, = sch["components"]
+        check((part["ref"], part["package"], part["populate"]) == ("R1", "R_0603", False),
+              "schematic resolves reference, package and DNP")
+        check({n["name"] for n in sch["nets"]} == {"GND", "VCC"}, "board nets reach schematic")
+        vcc = next(s for s in board["signals"] if s["name"] == "VCC")
+        check(vcc["trace_length_mm"] == 20 and vcc["via_count"] == 1, "CLI writes VCC routing")
+
+
 def main():
     test_kicad9()
     test_kicad10()
@@ -353,6 +382,7 @@ def main():
     test_geometry()
     test_arcs_pad_layers_vias_in_pads()
     print()
+    test_schematic_and_board_cli()
     if _failures:
         print(f"FAILED ({len(_failures)} check(s))")
         sys.exit(1)

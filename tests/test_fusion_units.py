@@ -25,9 +25,13 @@ LIVE = {
 @pytest.mark.parametrize("unit", list(LIVE))
 def test_every_grid_unit_lands_on_the_same_mm(unit):
     row = dict(LIVE[unit], layer=91, object_id=3853, angle=90)
+    if unit == "mil":
+        row["thermal_width"] = 10
     fx.rows_to_mm([row], unit)
     for key, want in LIVE["mm"].items():
         assert row[key] == pytest.approx(want), key
+    if unit == "mil":
+        assert row["thermal_width"] == pytest.approx(0.254)
     # Non-length fields are untouched.
     assert (row["layer"], row["object_id"], row["angle"]) == (91, 3853, 90)
 
@@ -41,27 +45,6 @@ def test_missing_unit_is_left_as_is():
 def test_unknown_unit_refuses_instead_of_guessing():
     with pytest.raises(fx.CaptureError, match="furlong"):
         fx.rows_to_mm([{"x": 1}], "furlong")
-
-
-class _FakeBridge:
-    """Two pages in mil, then empty — like a mil-grid design."""
-
-    def __init__(self):
-        self.pages = [
-            {"coordinate_unit": "mil", "items": [{"x": 1000, "y": 0, "width": 10}]},
-            {"coordinate_unit": "mil", "items": [{"x": 2000, "y": 500, "width": 20}]},
-            {"coordinate_unit": "mil", "items": []},
-        ]
-
-    def read(self, entity, obj):
-        return self.pages.pop(0)
-
-
-def test_exporter_read_normalises_every_page():
-    exp = fx.Exporter(_FakeBridge())
-    rows = exp._read("electronics.Wire")
-    assert [r["x"] for r in rows] == pytest.approx([25.4, 50.8])
-    assert [r["width"] for r in rows] == pytest.approx([0.254, 0.508])
 
 
 # ---------------------------------------------------------------------------
@@ -124,12 +107,6 @@ def test_chain_outline_orders_and_closes():
     assert fx.chain_outline([]) == []
 
 
-def test_thermal_width_is_converted_from_mil():
-    rows = fx.rows_to_mm([{"thermal_width": 10.0, "width": 10.0, "layer": 1}], "mil")
-    assert rows[0]["thermal_width"] == pytest.approx(0.254)
-    assert rows[0]["layer"] == 1
-
-
 # ---------------------------------------------------------------------------
 # copper.json: checked at capture, a bad file stops it (issue #39)
 # ---------------------------------------------------------------------------
@@ -159,6 +136,7 @@ def test_trailing_commas_are_accepted_with_a_note(tmp_path, capsys):
         '        "Top": 2,\n        "Bottom": 2,\n    },\n}\n', encoding="utf-8")
     stack = _stack()
     fx.apply_copper_weights(stack, tmp_path)
+    assert fx.load_copper_config(tmp_path)["note"] == "a, }"
     assert [e["copper_oz"] for e in stack["copper_stack"]] == [2, 2]
     assert "accepted trailing comma(s) on line(s) 6, 7" in capsys.readouterr().err
 
@@ -193,7 +171,8 @@ def test_bad_copper_json_stops_the_capture_before_the_last_run_is_cleared(tmp_pa
     for a in (args("all"), args("brd")):
         with pytest.raises(fx.CaptureError, match="line 1, column 22"):
             fx._out_dir(None, a, board_side=False)
-        assert old.exists()                  # nothing archived or cleared
+        assert old.read_bytes() == b"{}"
+        assert not (out / "history").exists()
     # A schematic-only capture doesn't need copper weights.
     assert fx._out_dir(None, args("all", no_board=True), board_side=False) == out
 
@@ -206,34 +185,26 @@ _CONTACTS = [{"name": "1", "x": -1.0, "y": 0.5}, {"name": "2", "x": 1.0, "y": 0.
              {"name": "3", "x": 0.0, "y": -2.0}]
 
 
-def _fusion_pads(el, mirror_first):
-    return {c["name"]: fx.Exporter._element_transform(el, c["x"], c["y"], mirror_first)
-            for c in _CONTACTS}
-
-
-@pytest.mark.parametrize("angle", [90.0, 270.0])
-@pytest.mark.parametrize("fusion_mirror_first", [True, False])
-def test_bottom_side_r90_pads_follow_fusions_own_positions(angle, fusion_mirror_first):
+# Hand-derived coordinates for contacts 1 and 2 and the unconnected pad 3.
+@pytest.mark.parametrize("angle, mirror_first, expected", [
+    (90, True, [(9.5, 21), (9.5, 19), (12, 20)]),
+    (270, True, [(10.5, 19), (10.5, 21), (8, 20)]),
+    (90, False, [(10.5, 19), (10.5, 21), (8, 20)]),
+    (270, False, [(9.5, 21), (9.5, 19), (12, 20)]),
+])
+def test_bottom_side_r90_pads_follow_fusions_own_positions(angle, mirror_first, expected):
     el = {"x": 10.0, "y": 20.0, "angle": angle, "mirror": True}
-    known = _fusion_pads(el, fusion_mirror_first)
-    del known["3"]                                   # unconnected pad: no global row
-    pads, dev, mirror_first = fx.Exporter.place_pads(el, _CONTACTS, known)
-    assert mirror_first is fusion_mirror_first and dev < 1e-3
-    expect = _fusion_pads(el, fusion_mirror_first)
-    for p in pads:                                   # the unconnected pad follows too
-        assert (p["x_mm"], p["y_mm"]) == pytest.approx(expect[p["name"]], abs=1e-4)
-    # the two orders really are point reflections through the origin here
-    other = _fusion_pads(el, not fusion_mirror_first)["1"]
-    assert (other[0] - 10, other[1] - 20) == pytest.approx(
-        (-(expect["1"][0] - 10), -(expect["1"][1] - 20)), abs=1e-9)
+    pads, dev, order = fx.Exporter.place_pads(el, _CONTACTS, {"1": expected[0], "2": expected[1]})
+    assert order is mirror_first and dev < 1e-3
+    assert [(p["name"], p["x_mm"], p["y_mm"]) for p in pads] == [
+        (str(i), x, y) for i, (x, y) in enumerate(expected, 1)]
 
 
 def test_orders_agree_at_0_and_180_and_top_parts_have_one():
-    for angle in (0.0, 180.0):
+    for angle, expected in [(0, (1, 0.5)), (180, (-1, -0.5))]:
         el = {"x": 0.0, "y": 0.0, "angle": angle, "mirror": True}
-        a, b = _fusion_pads(el, True), _fusion_pads(el, False)
-        for k in a:
-            assert a[k] == pytest.approx(b[k], abs=1e-9)
+        for first in (True, False):
+            assert fx.Exporter._element_transform(el, -1, 0.5, first) == pytest.approx(expected)
     top = {"x": 5.0, "y": 5.0, "angle": 90.0, "mirror": False}
     pads, dev, mirror_first = fx.Exporter.place_pads(top, _CONTACTS, {})
     assert mirror_first is True and dev == 0.0

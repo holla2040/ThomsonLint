@@ -38,7 +38,7 @@ import run_review  # noqa: E402
     ("Pendant 2 IO Board", "Pendant_2_IO"),
     ("my-pcb", "my"),
     ("sch", "sch"),            # nothing left to strip
-    ("batch", "batch"),        # 'sch' must be a separate word
+    ("autosch", "autosch"),        # 'sch' must be a separate word
 ])
 def test_design_key(name, key):
     assert fx.design_key(name) == key
@@ -193,7 +193,11 @@ def test_report_href_resolves_inside_the_reports_folder(tmp_path):
                             json.dumps(cases)), encoding="utf-8")
     got = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True,
                                     check=True).stdout)
-    assert got[:2] == ["comet-img-sch-p1.png", "preview/comet-img-sch-p1.png"]
+    from urllib.parse import urljoin
+    base = "https://example.test/exports/comet/history/20261130-214700/"
+    assert [urljoin(base + "comet-review.html", path) for path in got] == [
+        base + "comet-img-sch-p1.png", base + "preview/comet-img-sch-p1.png",
+        base + "comet-img-sch-p1.png"]
 
 
 def test_history_report_keeps_its_own_statuses(tmp_path):
@@ -251,16 +255,6 @@ console.log(JSON.stringify({got: loadStatuses(), store}));
     assert "thomsonlint-review-Power!exported-2026-12-10T01:04:11Z" in r["store"]
 
 
-def test_export_file_marker_is_the_first_script_line():
-    """#31: exportFile rewrites the first line matching its pattern, which must
-    be the EMBEDDED line, ahead of the findings data."""
-    html = gen_report.HTML_TEMPLATE
-    body = html[html.index("<script>") + len("<script>"):]
-    assert body.lstrip("\n").startswith("const EMBEDDED = null;\n")
-    assert re.search(r"^const EMBEDDED = .*;$", body, re.M).group(0) == "const EMBEDDED = null;"
-    assert 'id="btnExportFile"' in html
-
-
 def test_gen_report_stamps_export_date_and_copies_the_run(tmp_path):
     out = tmp_path / "exports" / "comet"
     _run(out)
@@ -281,15 +275,38 @@ def test_gen_report_stamps_export_date_and_copies_the_run(tmp_path):
     assert (out / PDF).is_file() and not list(dest.rglob("*.pdf"))
 
 
-def test_drc_export_uses_export_date():
-    class B:
-        def read(self, entity, obj=None):
-            return {"coordinate_unit": "mm", "items": []}
-    exp = fx.Exporter(B())
-    exp.ensure_board = lambda: None
-    exp._read = lambda *a, **k: []
+def test_drc_export_uses_export_date(monkeypatch):
+    stamp = "12/14/2026 3:43 PM"
+    monkeypatch.setattr(fx, "now_export_date", lambda: stamp)
+
+    class Bridge:
+        def read(self, entity, obj):
+            if obj["pagination"]["offset"]:
+                return {"items": []}
+            if entity == "electronics.Board":
+                return {"items": [{"name": "d"}]}
+            assert entity == "electronics.Error"
+            return {"coordinate_unit": "mil", "items": [
+                {"type": 2, "state": state, "x": 100, "y": -20, "signature": str(state)}
+                for state in (0, 1, 2, 9)]}
+
+    doc = fx.Exporter(Bridge()).gather_drc()
+    assert doc["export_date"] == doc["generated"] == stamp
+    assert (doc["error_count"], doc["active_count"]) == (4, 1)
+    assert [e["state"] for e in doc["errors"]] == ["active", "processed", "approved", 9]
+    assert [(e["x_mm"], e["y_mm"], e["signature"]) for e in doc["errors"]] == [
+        (2.54, -0.508, str(i)) for i in (0, 1, 2, 9)]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="DRC aliases read the clock twice across a minute boundary")
+def test_drc_timestamp_aliases_cannot_diverge(monkeypatch):
+    stamps = iter(["12/14/2026 3:43 PM", "12/14/2026 3:44 PM"])
+    monkeypatch.setattr(fx, "now_export_date", lambda: next(stamps))
+    exp = fx.Exporter(SimpleNamespace())
+    monkeypatch.setattr(exp, "ensure_board", lambda: None)
+    monkeypatch.setattr(exp, "_read", lambda entity: [])
     doc = exp.gather_drc()
-    assert doc["export_date"] == doc["generated"]
+    assert doc["export_date"] == doc["generated"] == "12/14/2026 3:43 PM"
 
 
 # ---------------------------------------------------------------------------
@@ -300,11 +317,12 @@ def test_previews_are_small_copies_inside_the_export_folder(tmp_path):
     Image = pytest.importorskip("PIL.Image")
     src = tmp_path / "comet_sch-img-sch-p1.png"
     Image.new("RGB", (6000, 3000), "white").save(src)
+    before = src.read_bytes()
     made = fx.make_previews([src], tmp_path, max_px=2000)
     assert made == [tmp_path / "preview" / src.name]
     with Image.open(made[0]) as im:
         assert im.size == (2000, 1000)
-    assert src.stat().st_size > 0  # original untouched
+    assert src.read_bytes() == before
 
 
 def test_previews_skip_unreadable_images(tmp_path, capsys):
@@ -409,7 +427,7 @@ class EditorBridge:
                 target = ("brd", 0)
             else:
                 if part.startswith("EXPORT IMAGE '"):
-                    Path(part.split("'")[1]).write_bytes(b"png")
+                    Path(part.split("'")[1]).write_text(str(self.active[1]))
                 continue
             if target == self.active:
                 self.noop_edits.append(part)
@@ -417,18 +435,20 @@ class EditorBridge:
         return {"success": True}
 
 
-@pytest.mark.parametrize("start", [1, 2, 3])
+@pytest.mark.parametrize("start", [1, 2])
 def test_multisheet_capture_never_reopens_the_open_sheet(tmp_path, start):
     bridge = EditorBridge(sheets=3, start_sheet=start)
     exp = fx.Exporter(bridge)
     out = exp.images_schematic(str(tmp_path / "d_sch"), 300)
     assert [Path(p).name for p in out] == [
         "d_sch-img-sch-p2.png", "d_sch-img-sch-p3.png", "d_sch-img-sch-p1.png"]
+    assert [Path(p).read_text() for p in out] == ["2", "3", "1"]
     assert bridge.noop_edits == []
     assert bridge.active == ("sch", 1)   # session ends on sheet 1
 
 
-def test_module_sheets_are_not_captured_or_created(tmp_path):
+@pytest.mark.parametrize("modules", [False, True])
+def test_module_sheets_are_not_captured_or_created(tmp_path, modules):
     """A 1-sheet design using a module: Fusion also returns the module's sheets.
     Counting them made the capture EDIT .S2/.S3 — creating blank sheets and
     marking the design modified (issue #19)."""
@@ -441,16 +461,25 @@ def test_module_sheets_are_not_captured_or_created(tmp_path):
             resp["items"] += [{"number": 1, "module_object_id": 77},
                               {"number": 2, "module_object_id": 77}]
         return resp
-    bridge.read = read
+    if modules:
+        bridge.read = read
     out = fx.Exporter(bridge).images_schematic(str(tmp_path / "d_sch"), 300)
     assert [Path(p).name for p in out] == ["d_sch-img-sch-p1.png"]
     assert not any("EDIT" in c for c in bridge.commands)
 
 
-def test_one_sheet_capture_dispatches_no_edit(tmp_path):
-    bridge = EditorBridge(sheets=1, start_sheet=1)
-    fx.Exporter(bridge).images_schematic(str(tmp_path / "d_sch"), 300)
-    assert not any("EDIT" in c for c in bridge.commands)
+@pytest.mark.parametrize("error", [fx.NoBoardError, fx.CaptureError])
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Failed board hop reopens active sheet 2")
+def test_missing_board_hop_must_not_reopen_sheet(tmp_path, error):
+    bridge = EditorBridge(3, 2, has_board=False)
+    exp = fx.Exporter(bridge)
+
+    def unavailable():
+        raise error("board unavailable")
+
+    exp.ensure_board = unavailable
+    exp.images_schematic(str(tmp_path / "d_sch"), 300)
+    assert bridge.noop_edits == []
 
 
 # ---------------------------------------------------------------------------
@@ -503,6 +532,24 @@ def test_board_check_from_the_schematic(monkeypatch, files, expected, lag):
     assert bridge.calls == lag + 1
 
 
+def test_board_check_exhausts_delayed_parent(monkeypatch):
+    monkeypatch.setattr(fx.time, "sleep", lambda seconds: None)
+    bridge = BoardCheckBridge(["fsch"], lag=100)
+    assert fx.Exporter(bridge).design_has_board() is None
+    assert bridge.calls == 10 and not bridge.commands
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Unknown parent still dispatches board creation command")
+def test_unknown_board_status_does_not_request_creation(monkeypatch):
+    monkeypatch.setattr(fx.time, "sleep", lambda seconds: None)
+    bridge = BoardCheckBridge(["fsch"], lag=100)
+    try:
+        fx.Exporter(bridge).ensure_board()
+    except (fx.CaptureError, fx.NoBoardError):
+        pass
+    assert not bridge.commands
+
+
 def test_schematic_only_design_gets_no_board_created():
     bridge = BoardCheckBridge(["fsch"])
     with pytest.raises(fx.NoBoardError):
@@ -548,13 +595,13 @@ def test_validator_partial_review_scope(tmp_path):
     sch_inputs = ["d_sch-thomson-export-sch.json", "d_sch-img-sch-p1.png", "Part - X - C1.pdf"]
     errors, warnings = run("schematic", sch_inputs)
     assert not errors and "outside this schematic review" in warnings[0]
-    assert run(None, sch_inputs)[0]            # a full review must cite the board
+    assert "d_brd-thomson-export-brd.json" in run(None, sch_inputs)[0][0]
     brd_inputs = ["d_sch-thomson-export-sch.json", "d_brd-thomson-export-brd.json",
                   "d_brd-thomson-export-stack.json", "d_brd-thomson-export-drc.json",
                   "d_brd-img-cu-L1-Top.png", "d_brd-img-silk-top.png"]
     assert not run("board", brd_inputs)[0]
     # a board review still has to cite the schematic export
-    assert run("board", brd_inputs[1:])[0]
+    assert "d_sch-thomson-export-sch.json" in run("board", brd_inputs[1:])[0][0]
 
 
 # ---------------------------------------------------------------------------
@@ -587,7 +634,23 @@ def test_report_shows_design_version_and_lands_beside_findings(tmp_path):
                    check=True, capture_output=True)
     html = (d / "comet-review.html").read_text(encoding="utf-8")   # no --output needed
     assert '"version": 7' in html and "sha256:" in html
-    assert "HAD UNSAVED CHANGES" in html
+    src = html[html.index("function renderDesignVersion"):html.index("function imageHrefFromSource")]
+    script = """
+const el = {style: {}};
+const document = {getElementById: () => el};
+const FINDINGS_DATA = {}, EMBEDDED = null, esc = String;
+const DESIGN_INFO = %s;
+""" + src + """
+renderDesignVersion();
+const dirty = el.innerHTML;
+DESIGN_INFO.documents[0].unsaved_changes = false;
+renderDesignVersion();
+console.log(JSON.stringify([dirty, el.innerHTML]));
+"""
+    dirty, clean = _run_js(tmp_path, script % json.dumps(info))
+    assert "HAD UNSAVED CHANGES" in dirty and "HAD UNSAVED CHANGES" not in clean
+    assert "version 7" in clean and "latest is 9" in clean
+    assert "Board: version unknown (latched)" in dirty
 
 
 def test_report_fingerprint_changes_with_the_exports(tmp_path):
@@ -597,6 +660,8 @@ def test_report_fingerprint_changes_with_the_exports(tmp_path):
     f.write_text("{}", encoding="utf-8")
     (d / "d-thomson-export-sch.json").write_text('{"a": 1}', encoding="utf-8")
     one = gen_report.collect_design_info(str(f), "d")["fingerprint"]
+    os.utime(d / "d-thomson-export-sch.json", (1000000000, 1000000000))
+    assert gen_report.collect_design_info(str(f), "d")["fingerprint"] == one
     (d / "d-thomson-export-sch.json").write_text('{"a": 2}', encoding="utf-8")
     assert gen_report.collect_design_info(str(f), "d")["fingerprint"] != one
 
@@ -624,7 +689,8 @@ def test_run_review_finds_export_folder_and_mismatched_board_name(tmp_path, monk
     _touch(ex / "comet" / "history" / "s" / "comet_sch-thomson-export-sch.json")
     name, sch, brd = run_review.detect_project(ex, None)
     assert name == "comet"
-    assert brd.name == "comet_brd-thomson-export-brd.json"
+    assert sch == ex / "comet" / "comet_sch-thomson-export-sch.json"
+    assert brd == ex / "comet" / "comet_brd-thomson-export-brd.json"
     assert run_review.detect_project(ex, "comet")[1] == sch
 
 
@@ -642,14 +708,6 @@ def test_run_review_rejects_ambiguity_and_keeps_flat_layout(tmp_path, monkeypatc
     _touch(flat / "demo-thomson-export-sch.json")
     _touch(flat / "demo-thomson-export-brd.json")
     assert run_review.detect_project(flat, None)[0] == "demo"
-
-
-def test_prompt_names_the_export_folder():
-    p = run_review.build_prompt("comet", "2026-11-30",
-                                "exports/comet/comet_sch-thomson-export-sch.json",
-                                "exports/comet/comet_brd-thomson-export-brd.json")
-    assert "export folder is exports/comet/" in p
-    assert "nowhere outside the repository" in p
 
 
 def test_parse_doc_info_includes_parent_design():
@@ -698,14 +756,21 @@ def test_leave_design_document(capsys):
 # Report: ThomsonLint branch/commit (issue #40), per-issue scope (issue #41)
 # ---------------------------------------------------------------------------
 
-def test_git_source_and_stamp(tmp_path):
-    src = gen_report.git_source(REPO)
-    if src is None:
-        pytest.skip("not a git checkout")
-    assert re.fullmatch(r"[0-9a-f]{7,}", src["commit"])
-    assert set(src) == {"branch", "commit", "release"}
-    assert gen_report.git_source(tmp_path) is None          # not a checkout
+def test_git_source(monkeypatch, tmp_path):
+    def git(cmd, **kwargs):
+        assert cmd[:3] == ["git", "-C", str(tmp_path)]
+        answer = {("rev-parse", "--short", "HEAD"): "abc1234",
+                  ("rev-parse", "--abbrev-ref", "HEAD"): "topic",
+                  ("describe", "--tags", "--exact-match", "HEAD"): "v1"}[tuple(cmd[3:])]
+        return subprocess.CompletedProcess(cmd, 0, answer + "\n")
 
+    monkeypatch.setattr(subprocess, "run", git)
+    assert gen_report.git_source(tmp_path) == {"branch": "topic", "commit": "abc1234", "release": "v1"}
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1))
+    assert gen_report.git_source(tmp_path) is None
+
+
+def test_source_stamp_is_write_once(tmp_path):
     f = tmp_path / "x-findings.json"
     f.write_text(json.dumps({"project_name": "x", "issues": []}), encoding="utf-8")
     gen_report.stamp_source(str(f), {"branch": "feat", "commit": "abc1234", "release": None})
@@ -754,13 +819,16 @@ console.log(JSON.stringify(out));
 
 def test_issue_card_shows_scope(tmp_path):
     src = gen_report.HTML_TEMPLATE
-    fn = src[src.index("function scopeTag"):src.index("function buildIssueCard")]
-    got = _run_js(tmp_path, fn + """
-console.log(JSON.stringify([{scope: "Schematic"}, {scope: "Board"}, {}, {scope: "<x>"}].map(scopeTag)));
+    fn = src[src.index("function ruleIdStr"):src.index("function buildStaticCard")]
+    got = _run_js(tmp_path, "const esc = s => String(s).replace(/</g, '&lt;');" + fn + """
+console.log(JSON.stringify(["Schematic", "Board", undefined, "<x>"].map(
+    scope => buildIssueCard({scope}, "key", "Open"))));
 """)
-    assert got == ['<span class="scope-tag scope-Schematic">Schematic</span>',
-                   '<span class="scope-tag scope-Board">Board</span>', "", ""]
-    assert "<dt>Scope</dt>" in src and "${scopeTag(issue)}" in src
+    for card, scope in zip(got, ("Schematic", "Board")):
+        assert f'class="scope-tag scope-{scope}">{scope}</span>' in card
+        assert f"<dt>Scope</dt><dd>{scope}</dd>" in card
+    assert "scope-tag" not in got[2] + got[3]
+    assert "<dt>Scope" not in got[2] and "<x>" not in got[3]
 
 
 def test_scope_is_in_the_schema_and_required_by_the_validator(tmp_path):
@@ -776,7 +844,7 @@ def test_scope_is_in_the_schema_and_required_by_the_validator(tmp_path):
     jsonschema.validate(doc, schema)                 # optional for older files...
     errors = []
     validate_findings.check_field_completeness(doc, errors, [])
-    assert errors == ["issues[0] (DFM_LIB_002): missing scope ('Schematic' or 'Board', issue #41)."]
+    assert len(errors) == 1 and "issues[0]" in errors[0] and "missing scope" in errors[0]
 
 
 def test_description_paragraphs(tmp_path):

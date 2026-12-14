@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "export_date": "12/14/2026 03:43 PM",
+  "generated": "12/14/2026 03:43 PM",
+  "source": "fusion electronics.Error (last DRC run in Fusion)",
+  "error_count": 2,
+  "active_count": 0,
+  "errors": [
+    {
+      "code": 4,
+      "description": "Board Outline Clearance",
+      "type": "failure",
+      "state": "approved",
+      "layer": 1,
+      "x_mm": 10.8898,
+      "y_mm": 4.2143,
+      "signature": "4,1,0b0e4d6b781fc8d2"
+    },
+    {
+      "code": 4,
+      "description": "Board Outline Clearance",
+      "type": "failure",
+      "state": "approved",
+      "layer": 1,
+      "x_mm": 12.2504,
+      "y_mm": 5.0941,
+      "signature": "4,1,a13cd0b7afef2c08"
+    }
+  ]
+}
