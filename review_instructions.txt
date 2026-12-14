@@ -193,9 +193,11 @@ RUN fusion-electronics-export.ulp
 
 These rules apply to every component you identify and every figure you quote (issues #37, #43, #44, #46):
 
-1.  **The part number comes from `device` and `value`.** A component's `description` is the library's headline text. It is often written once for the whole device set, so it can name a different variant from the one placed (e.g. `device` `5.0SMDJXXA60V` with a description naming 5.0SMDJ64A). Identify the part, choose its datasheet and name it in findings from `device` / `value` (and attributes such as `MPN`). When the description disagrees with them, go by `device` / `value` and write an Advisory issue (`scope: "Schematic"`) saying the library description names a different part, so the designer can fix the library.
+1.  **The part number comes from `device` and `value`.** A component's `description` is the library's headline text. It is often written once for the whole device set, so it can name a different variant from the one placed (e.g. `device` `5.0SMDJXXA60V` with a description naming 5.0SMDJ64A). Identify the part, choose its datasheet and name it in findings from `device` / `value` and a manufacturer-part-number attribute. Libraries name that attribute differently (`MPN`, `MANUFACTURER_PART_NUMBER`, `MANUFACTURER_PART`, `MFR_PART_NUMBER`, `PARTNO`, ...): treat any of them as the MPN, and when one is present, name the part by it. Never write that a part number "is not named" when one of these attributes holds it. When the description disagrees with them, go by `device` / `value` and write an Advisory issue (`scope: "Schematic"`) saying the library description names a different part, so the designer can fix the library.
 
 2.  **Every datasheet figure comes from a datasheet file, with its page.** A rating, limit or characteristic in a finding (Isat, DCR, VRWM, clamp voltage, current limit...) must be read from a PDF in the export folder and cited as `"<file>.pdf p.<n>"`. Never quote a figure from memory, even for a well-known part. If you can't get the datasheet (rule 6), write the row with `verdict: "unverified"` and `datasheet: "not available"`, and don't base a severity on a figure you couldn't check.
+
+    A PDF in the folder whose file name names a different part number is that part's datasheet, not this one's, unless the PDF itself lists the placed part number (a family datasheet, e.g. one 5.0SMDJ series sheet covering 5.0SMDJ60A and 5.0SMDJ64A). Check the PDF before citing it for this part; if it covers it, cite it and say it is the family datasheet. A file name that differs from the placed part is not an issue in itself.
 
 3.  **Part attributes are annotations.** A value or rating carried in a component's `attributes` (e.g. `FUSE_RATING=15A/32V`, `FUSE_INCLUDED_PN`, `VOLTAGE`, `CURRENT`, `TOLERANCE`) counts as annotated: cite it and use it. Do not report the rating as missing, and never recommend editing `VALUE` to hold it; many libraries lock `VALUE`. When something truly is missing, recommend adding an attribute.
 
@@ -204,6 +206,12 @@ These rules apply to every component you identify and every figure you quote (is
 5.  **A recommendation that removes a connection must say what keeps the nets joined.** Before advising the designer to delete or move a link (a 0 Ω resistor, net tie, jumper, ground connection), check in the export whether it is the only connection between those nets. If it is, the recommendation must name the connection that replaces it and where (e.g. "move R9 to C26's ground pad", not "drop R9"). Never leave a ground or supply net without a connection the circuit needs.
 
 6.  **Get every datasheet before the analysis; a missing datasheet is not a design issue.** List the components whose ratings you will check and match each to a PDF in the export folder by part number (rules 1 and 2). A PDF left from an earlier version of the design does not count for a part that has since changed. Fetch every one that is missing (Process step 3): try the manufacturer's direct PDF first (e.g. Texas Instruments `https://www.ti.com/lit/ds/symlink/<part>.pdf`, part number in lower case), then a web search, then the distributor pages (Mouser, Digi-Key, LCSC). Never write an issue whose subject is a datasheet you could not get, and never ask the designer to download one in an issue. Put every datasheet you could not get in one `verified_checks` entry titled "Datasheets not available", each with the file name to save it under in the export folder, and mark the checks that needed it `unverified`. Datasheets in the folder for parts no longer in the design are not issues either: cite them together in one `verified_checks` entry, "Datasheets for parts not in this design" (they stay in the folder because history runs use them).
+
+7.  **Every suggested value is picked from the E-series table.** Any resistor, capacitor or inductor value you recommend must be looked up in KB Appendix Q, which lists E6, E12, E24, E48, E96 and E192 in full: choose the series as the appendix says (E96 for resistors unless the design shows otherwise, E12 / E6 for capacitors and inductors), take the value from that table, name the series, and give the result it produces, e.g. "R4 = 11.0 kΩ (E96) → 12.11 V". A value that is not in the table is not a standard value, whatever it is called: never recommend one. When no single value is close enough, give the two nearest table values (or pairs) with their results.
+
+8.  **Show every calculation as an evidence row, step by step.** Each calculation behind a finding gets its own row: `label` names it ("Output voltage from the FB divider"), `design` shows the formula, the numbers substituted and every intermediate result (`Vout = 1.20 V × (1 + 100 k / 7.15 k); 100 / 7.15 = 13.99; 1 + 13.99 = 14.99; 1.20 × 14.99 = 17.98 V`), and `source` cites the datasheet page for the constants. Keep the arithmetic out of the description, which says in words what the result means.
+
+9.  **Check claims of absence, and fixes, against the netlist.** Before writing that something is missing (a second input capacitor, a pull-up, a ground tie), list the members of the net or nets concerned from the schematic export in an evidence row, so the designer can check the claim. Before recommending a supply, signal or part as a fix, check in the export that it exists where you propose it and does not depend on the part being fixed: e.g. never suggest powering a regulator's EN pin from the rail that regulator produces.
 
 ### File Correlation Requirements
 
@@ -7913,6 +7921,69 @@ This piece spans the whole product, not just the board. Items that schematic and
 | 3 | Never leave a MOSFET gate or driver input floating during reset: ~10k pull-down for a low-side N-channel, pull-up to source for a high-side P-channel; check the driving pin's boot behaviour. | `SCH_FET_001`, `MS_RST_001` |
 | 2 | Charge lithium cells only with a dedicated CC/CV charger IC using a thermistor on the cell (no charging below freezing), plus overcharge, over-discharge, and short-circuit protection on the cell. Never a resistor, diode, or firmware-switched transistor. | `PWR_BATT_001` (new) |
 | 1 | Don't design your own AC-to-DC supply: use a certified external adapter, or a pre-certified AC-DC module if it must be internal (wiring, spacing, and enclosure still need safety review). Certification of a wall-powered product can cost $10,000+ and months. | `PWR_MAINS_001` (new), `PROD_CERT_001` |
+
+## Appendix Q: Standard Component Values (E-Series)
+
+Any resistor, capacitor or inductor value a review recommends must be taken from these tables (IEC 60063), and the recommendation must state the result the value gives in the circuit (e.g. "R4 = 11.0 kΩ (E96) → Vout 12.11 V"). A value belongs to a series only if it appears in that series' table, times a power of ten (1, 10, 100 Ω ... or pF, nF, µF): 63.4 kΩ and 64.9 kΩ are E96, **64.3 kΩ is not** (it is not in any series below).
+
+Which series to pick from:
+
+- **E96 (1 %)** for resistors unless the design shows otherwise; most stocked SMD resistors are E96.
+- **E24 (5 %)** for resistors where the design already uses 5 % parts.
+- **E192 (0.5 %, 0.25 %, 0.1 %)** only for precision dividers and references.
+- **E48 (2 %)**: rarely stocked; prefer E96.
+- **E12 / E6** for capacitors and inductors.
+
+Each series contains every value of the series with half as many steps: E192 ⊃ E96 ⊃ E48, and E24 ⊃ E12 ⊃ E6. When no single value or pair gives the required result closely enough, give the two nearest values (or pairs) from the table with their results, rather than an exact value that is not made.
+
+**E6 (20 %):** 1.0, 1.5, 2.2, 3.3, 4.7, 6.8
+
+**E12 (10 %):** 1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2
+
+**E24 (5 %):** 1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1
+
+**E48 (2 %):**
+
+| | | | | | | | | | | | |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1.00 | 1.05 | 1.10 | 1.15 | 1.21 | 1.27 | 1.33 | 1.40 | 1.47 | 1.54 | 1.62 | 1.69 |
+| 1.78 | 1.87 | 1.96 | 2.05 | 2.15 | 2.26 | 2.37 | 2.49 | 2.61 | 2.74 | 2.87 | 3.01 |
+| 3.16 | 3.32 | 3.48 | 3.65 | 3.83 | 4.02 | 4.22 | 4.42 | 4.64 | 4.87 | 5.11 | 5.36 |
+| 5.62 | 5.90 | 6.19 | 6.49 | 6.81 | 7.15 | 7.50 | 7.87 | 8.25 | 8.66 | 9.09 | 9.53 |
+
+**E96 (1 %):**
+
+| | | | | | | | | | | | |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1.00 | 1.02 | 1.05 | 1.07 | 1.10 | 1.13 | 1.15 | 1.18 | 1.21 | 1.24 | 1.27 | 1.30 |
+| 1.33 | 1.37 | 1.40 | 1.43 | 1.47 | 1.50 | 1.54 | 1.58 | 1.62 | 1.65 | 1.69 | 1.74 |
+| 1.78 | 1.82 | 1.87 | 1.91 | 1.96 | 2.00 | 2.05 | 2.10 | 2.15 | 2.21 | 2.26 | 2.32 |
+| 2.37 | 2.43 | 2.49 | 2.55 | 2.61 | 2.67 | 2.74 | 2.80 | 2.87 | 2.94 | 3.01 | 3.09 |
+| 3.16 | 3.24 | 3.32 | 3.40 | 3.48 | 3.57 | 3.65 | 3.74 | 3.83 | 3.92 | 4.02 | 4.12 |
+| 4.22 | 4.32 | 4.42 | 4.53 | 4.64 | 4.75 | 4.87 | 4.99 | 5.11 | 5.23 | 5.36 | 5.49 |
+| 5.62 | 5.76 | 5.90 | 6.04 | 6.19 | 6.34 | 6.49 | 6.65 | 6.81 | 6.98 | 7.15 | 7.32 |
+| 7.50 | 7.68 | 7.87 | 8.06 | 8.25 | 8.45 | 8.66 | 8.87 | 9.09 | 9.31 | 9.53 | 9.76 |
+
+**E192 (0.5 % and better):**
+
+| | | | | | | | | | | | |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1.00 | 1.01 | 1.02 | 1.04 | 1.05 | 1.06 | 1.07 | 1.09 | 1.10 | 1.11 | 1.13 | 1.14 |
+| 1.15 | 1.17 | 1.18 | 1.20 | 1.21 | 1.23 | 1.24 | 1.26 | 1.27 | 1.29 | 1.30 | 1.32 |
+| 1.33 | 1.35 | 1.37 | 1.38 | 1.40 | 1.42 | 1.43 | 1.45 | 1.47 | 1.49 | 1.50 | 1.52 |
+| 1.54 | 1.56 | 1.58 | 1.60 | 1.62 | 1.64 | 1.65 | 1.67 | 1.69 | 1.72 | 1.74 | 1.76 |
+| 1.78 | 1.80 | 1.82 | 1.84 | 1.87 | 1.89 | 1.91 | 1.93 | 1.96 | 1.98 | 2.00 | 2.03 |
+| 2.05 | 2.08 | 2.10 | 2.13 | 2.15 | 2.18 | 2.21 | 2.23 | 2.26 | 2.29 | 2.32 | 2.34 |
+| 2.37 | 2.40 | 2.43 | 2.46 | 2.49 | 2.52 | 2.55 | 2.58 | 2.61 | 2.64 | 2.67 | 2.71 |
+| 2.74 | 2.77 | 2.80 | 2.84 | 2.87 | 2.91 | 2.94 | 2.98 | 3.01 | 3.05 | 3.09 | 3.12 |
+| 3.16 | 3.20 | 3.24 | 3.28 | 3.32 | 3.36 | 3.40 | 3.44 | 3.48 | 3.52 | 3.57 | 3.61 |
+| 3.65 | 3.70 | 3.74 | 3.79 | 3.83 | 3.88 | 3.92 | 3.97 | 4.02 | 4.07 | 4.12 | 4.17 |
+| 4.22 | 4.27 | 4.32 | 4.37 | 4.42 | 4.48 | 4.53 | 4.59 | 4.64 | 4.70 | 4.75 | 4.81 |
+| 4.87 | 4.93 | 4.99 | 5.05 | 5.11 | 5.17 | 5.23 | 5.30 | 5.36 | 5.42 | 5.49 | 5.56 |
+| 5.62 | 5.69 | 5.76 | 5.83 | 5.90 | 5.97 | 6.04 | 6.12 | 6.19 | 6.26 | 6.34 | 6.42 |
+| 6.49 | 6.57 | 6.65 | 6.73 | 6.81 | 6.90 | 6.98 | 7.06 | 7.15 | 7.23 | 7.32 | 7.41 |
+| 7.50 | 7.59 | 7.68 | 7.77 | 7.87 | 7.96 | 8.06 | 8.16 | 8.25 | 8.35 | 8.45 | 8.56 |
+| 8.66 | 8.76 | 8.87 | 8.98 | 9.09 | 9.20 | 9.31 | 9.42 | 9.53 | 9.65 | 9.76 | 9.88 |
 
 --- END OF KNOWLEDGE BASE DOCUMENT ---
 
