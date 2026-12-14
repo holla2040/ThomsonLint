@@ -963,14 +963,47 @@ class Exporter:
     # -- board -------------------------------------------------------------
 
     @staticmethod
-    def _element_transform(el: dict, lx: float, ly: float) -> tuple[float, float]:
-        """Package-local contact -> absolute board position. Mirror flips X
-        before the CCW rotation (validated live against Smd global rows)."""
-        if el.get("mirror"):
-            lx = -lx
+    def _element_transform(el: dict, lx: float, ly: float,
+                           mirror_first: bool = True) -> tuple[float, float]:
+        """Package-local contact -> absolute board position.
+
+        A mirrored (bottom-side) element flips X and rotates CCW. The two
+        orders agree at 0 and 180 degrees but are point reflections of each
+        other at 90 and 270 (issue #42), so ``place_pads`` picks the order
+        that matches Fusion's own pad positions.
+        """
         a = math.radians(el.get("angle", 0.0))
         ca, sa = math.cos(a), math.sin(a)
-        return (el["x"] + lx * ca - ly * sa, el["y"] + lx * sa + ly * ca)
+        if el.get("mirror") and mirror_first:
+            lx = -lx
+        dx, dy = lx * ca - ly * sa, lx * sa + ly * ca
+        if el.get("mirror") and not mirror_first:
+            dx = -dx
+        return (el["x"] + dx, el["y"] + dy)
+
+    @classmethod
+    def place_pads(cls, el: dict, contacts: list[dict],
+                   known: dict[str, tuple[float, float]]) -> tuple[list[dict], float, bool]:
+        """Board positions of an element's pads: (pads, max deviation, order).
+
+        ``known`` maps pad names to Fusion's own global positions (the
+        Smd/Pad rows of connected pads). For a mirrored element both
+        transform orders are tried and the one closer to ``known`` wins;
+        the returned bool is True for mirror-then-rotate.
+        """
+        best = None
+        for mirror_first in ((True, False) if el.get("mirror") else (True,)):
+            pads = []
+            for c in contacts:
+                gx, gy = cls._element_transform(el, c.get("x", 0), c.get("y", 0),
+                                                mirror_first)
+                pads.append({"name": c["name"], "x_mm": r4(gx), "y_mm": r4(gy)})
+            dev = max((math.hypot(p["x_mm"] - known[p["name"]][0],
+                                  p["y_mm"] - known[p["name"]][1])
+                       for p in pads if p["name"] in known), default=0.0)
+            if best is None or dev < best[1] - 1e-9:
+                best = (pads, dev, mirror_first)
+        return best
 
     def gather_board(self) -> tuple[dict, dict]:
         """Returns (brd_export, stack_export) — one editor pass for both."""
@@ -1018,21 +1051,19 @@ class Exporter:
         # is connected, cross-check against the Smd/Pad global row.
         components = []
         max_pad_dev = 0.0
+        rotate_first = []
         for el in elements:
             pkg = packages.get(el.get("package_object_id", 0), {})
-            pads_out = []
-            for c in contacts_by_pkg.get(el.get("package_object_id", 0), []):
-                gx, gy = self._element_transform(el, c.get("x", 0), c.get("y", 0))
-                pads_out.append({"name": c["name"], "x_mm": r4(gx), "y_mm": r4(gy)})
+            known = {}
             for cr in crefs_by_element.get(el["object_id"], []):
                 ref_pad = inst_pads.get(cr.get("contact_object_id", 0))
-                if not ref_pad:
-                    continue
-                match = next((p for p in pads_out if p["name"] == ref_pad.get("name")), None)
-                if match:
-                    dev = math.hypot(match["x_mm"] - ref_pad["x"],
-                                     match["y_mm"] - ref_pad["y"])
-                    max_pad_dev = max(max_pad_dev, dev)
+                if ref_pad and ref_pad.get("name"):
+                    known[ref_pad["name"]] = (ref_pad["x"], ref_pad["y"])
+            pads_out, dev, mirror_first = self.place_pads(
+                el, contacts_by_pkg.get(el.get("package_object_id", 0), []), known)
+            max_pad_dev = max(max_pad_dev, dev)
+            if not mirror_first:
+                rotate_first.append(el["name"])
             components.append({
                 "ref": el["name"],
                 "package": pkg.get("name", ""),
@@ -1043,6 +1074,11 @@ class Exporter:
                 "side": "bottom" if el.get("mirror") else "top",
                 "pads": pads_out,
             })
+        if rotate_first:
+            print(f"note: pads of {len(rotate_first)} bottom-side part(s) "
+                  f"({', '.join(rotate_first[:8])}{', ...' if len(rotate_first) > 8 else ''}) "
+                  "placed rotate-then-mirror, which matches Fusion's own pad "
+                  "positions (issue #42)", file=sys.stderr)
         if max_pad_dev > 0.01:
             print(f"WARNING: pad transform deviates from Smd/Pad global rows by "
                   f"up to {max_pad_dev:.4f} mm — investigate before trusting pads",

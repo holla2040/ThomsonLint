@@ -196,3 +196,45 @@ def test_bad_copper_json_stops_the_capture_before_the_last_run_is_cleared(tmp_pa
         assert old.exists()                  # nothing archived or cleared
     # A schematic-only capture doesn't need copper weights.
     assert fx._out_dir(None, args("all", no_board=True), board_side=False) == out
+
+
+# ---------------------------------------------------------------------------
+# Pads of mirrored (bottom-side) parts: pick the order Fusion uses (issue #42)
+# ---------------------------------------------------------------------------
+
+_CONTACTS = [{"name": "1", "x": -1.0, "y": 0.5}, {"name": "2", "x": 1.0, "y": 0.5},
+             {"name": "3", "x": 0.0, "y": -2.0}]
+
+
+def _fusion_pads(el, mirror_first):
+    return {c["name"]: fx.Exporter._element_transform(el, c["x"], c["y"], mirror_first)
+            for c in _CONTACTS}
+
+
+@pytest.mark.parametrize("angle", [90.0, 270.0])
+@pytest.mark.parametrize("fusion_mirror_first", [True, False])
+def test_bottom_side_r90_pads_follow_fusions_own_positions(angle, fusion_mirror_first):
+    el = {"x": 10.0, "y": 20.0, "angle": angle, "mirror": True}
+    known = _fusion_pads(el, fusion_mirror_first)
+    del known["3"]                                   # unconnected pad: no global row
+    pads, dev, mirror_first = fx.Exporter.place_pads(el, _CONTACTS, known)
+    assert mirror_first is fusion_mirror_first and dev < 1e-3
+    expect = _fusion_pads(el, fusion_mirror_first)
+    for p in pads:                                   # the unconnected pad follows too
+        assert (p["x_mm"], p["y_mm"]) == pytest.approx(expect[p["name"]], abs=1e-4)
+    # the two orders really are point reflections through the origin here
+    other = _fusion_pads(el, not fusion_mirror_first)["1"]
+    assert (other[0] - 10, other[1] - 20) == pytest.approx(
+        (-(expect["1"][0] - 10), -(expect["1"][1] - 20)), abs=1e-9)
+
+
+def test_orders_agree_at_0_and_180_and_top_parts_have_one():
+    for angle in (0.0, 180.0):
+        el = {"x": 0.0, "y": 0.0, "angle": angle, "mirror": True}
+        a, b = _fusion_pads(el, True), _fusion_pads(el, False)
+        for k in a:
+            assert a[k] == pytest.approx(b[k], abs=1e-9)
+    top = {"x": 5.0, "y": 5.0, "angle": 90.0, "mirror": False}
+    pads, dev, mirror_first = fx.Exporter.place_pads(top, _CONTACTS, {})
+    assert mirror_first is True and dev == 0.0
+    assert (pads[0]["x_mm"], pads[0]["y_mm"]) == pytest.approx((4.5, 4.0))
