@@ -44,6 +44,7 @@ DESIGN_INPUT_SUFFIXES = (
     "-thomson-export-brd.json",
     "-thomson-export-stack.json",
     "-thomson-export-drc.json",
+    "-thomson-export-erc.json",
 )
 
 
@@ -105,13 +106,15 @@ BOARD_IMAGE_MARKERS = ("-img-cu-", "-img-silk-")
 def out_of_scope(path: Path, scope: str) -> bool:
     """Inputs a partial review (issue #30) need not cite. A schematic review
     skips the board's exports and renders; a board review reads the schematic
-    export for context but need not cite the schematic renders or every
-    datasheet (only those its layout findings rely on)."""
+    export for context but need not cite the schematic renders, the ERC
+    export or every datasheet (only those its layout findings rely on)."""
     name = path.name.lower()
     if scope == "schematic":
         return name.endswith(BOARD_ONLY_INPUTS) or any(m in name for m in BOARD_IMAGE_MARKERS)
     if scope == "board":
-        return "-img-sch-" in name or name.endswith(".pdf")
+        # The ERC export is schematic-only, like the sheet renders.
+        return ("-img-sch-" in name or name.endswith(".pdf")
+                or name.endswith("-thomson-export-erc.json"))
     return False
 
 

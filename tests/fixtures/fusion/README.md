@@ -9,3 +9,5 @@ Recorded on 14 December 2026 with Fusion 2707.1.23 and a millimetre grid. Tests 
 Local paths, user names, cloud identifiers and library metadata have been removed or replaced. Free text, links, prices and author attributes use placeholders. Some unconsumed fields such as wire editor metadata are omitted. Object IDs remain consistent within each capture.
 
 When updating, record both editors of the same design, retain the page boundaries and units, and sanitize both input and output consistently. Verify key facts independently, including U1 VSS on GND, the U1 pin 9 to C3 pin 1 distance of 2.27 mm, the 1/2/303/304 copper order and two waived DRC errors. Do not regenerate expected results from the test replay itself.
+
+The export-1.1 fields from the Nov2026 merge (components' `populate`, `locked` and `not_populated_because`, signals' `airwire_count` and `fusion_total_length_mm`, and the net-class `clearance_mm`, now read from Fusion) were added to the two expected export files on 14 December 2026. Their values come from a separate live capture of temp on Fusion 2707.1.23, not from the replay. The replay produced the same values for every field.

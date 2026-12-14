@@ -69,7 +69,7 @@ def test_gather_schematic_from_fusion():
     expected = saved("sch")
     for field in ("components", "nets", "analysis", "notes"):
         assert doc[field] == expected[field]
-    assert doc["project"] == {"name": "temp sch.sch", "sheets": 2, "variant": "''"}
+    assert doc["project"] == {"name": "temp sch.sch", "sheets": 2, "variant": "''", "variants": []}
     parts = {p["ref"]: p for p in doc["components"]}
     assert len(parts) == 33 and parts["U1"]["attributes"]["LCSC"] == "C52717"
     gnd = next(n for n in doc["nets"] if n["name"] == "GND")

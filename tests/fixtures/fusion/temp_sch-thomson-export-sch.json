@@ -60,7 +60,10 @@
       "attributes": {
         "PACKAGE": "",
         "DNP": "1"
-      }
+      },
+      "not_populated_because": [
+        "DNI/DNP attribute"
+      ]
     },
     {
       "ref": "M-",
@@ -73,7 +76,10 @@
       "attributes": {
         "PACKAGE": "",
         "DNP": "1"
-      }
+      },
+      "not_populated_because": [
+        "DNI/DNP attribute"
+      ]
     },
     {
       "ref": "C3",
@@ -145,7 +151,10 @@
         "MPN": "PZ254V-11-04P",
         "MANUFACTURER": "XFCN",
         "DNP": "1"
-      }
+      },
+      "not_populated_because": [
+        "DNI/DNP attribute"
+      ]
     },
     {
       "ref": "U2",
@@ -261,7 +270,10 @@
       "attributes": {
         "PACKAGE": "",
         "DNP": "1"
-      }
+      },
+      "not_populated_because": [
+        "DNI/DNP attribute"
+      ]
     },
     {
       "ref": "+",
@@ -274,7 +286,10 @@
       "attributes": {
         "PACKAGE": "",
         "DNP": "1"
-      }
+      },
+      "not_populated_because": [
+        "DNI/DNP attribute"
+      ]
     },
     {
       "ref": "C2",
@@ -510,7 +525,10 @@
         "CATEGORY_L2": "",
         "CATEGORY_L1": "",
         "DATASHEET": "fixture"
-      }
+      },
+      "not_populated_because": [
+        "DNI/DNP attribute"
+      ]
     },
     {
       "ref": "D6",
@@ -533,7 +551,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": true,
@@ -659,7 +677,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": true,
       "is_ground": false,
@@ -725,7 +743,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -756,7 +774,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -787,7 +805,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -813,7 +831,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -844,7 +862,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -885,7 +903,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -936,7 +954,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -972,7 +990,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1003,7 +1021,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1034,7 +1052,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1065,7 +1083,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1091,7 +1109,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1117,7 +1135,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1143,7 +1161,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1169,7 +1187,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1195,7 +1213,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1236,7 +1254,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1267,7 +1285,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1298,7 +1316,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1329,7 +1347,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1360,7 +1378,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,
@@ -1386,7 +1404,7 @@
       "class": {
         "name": "default",
         "width_mm": 0.0,
-        "clearance_mm": null
+        "clearance_mm": 0.0
       },
       "is_power": false,
       "is_ground": false,

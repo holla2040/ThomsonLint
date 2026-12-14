@@ -23,7 +23,7 @@ from pathlib import Path
 
 # Files a capture or review generates, by the capture verb that rewrites them.
 GENERATED_PATTERNS = {
-    "sch": ("*-thomson-export-sch.json",),
+    "sch": ("*-thomson-export-sch.json", "*-thomson-export-erc.json"),
     "brd": ("*-thomson-export-brd.json", "*-thomson-export-stack.json",
             "*-thomson-export-drc.json"),
     "images": ("*-img-*.png",),

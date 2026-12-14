@@ -112,7 +112,9 @@
           "x_mm": 8.925,
           "y_mm": -9.479
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "M+",
@@ -128,7 +130,9 @@
           "x_mm": -11.175,
           "y_mm": 0.0
         }
-      ]
+      ],
+      "locked": true,
+      "populate": true
     },
     {
       "ref": "M-",
@@ -144,7 +148,9 @@
           "x_mm": 11.175,
           "y_mm": 0.0
         }
-      ]
+      ],
+      "locked": true,
+      "populate": true
     },
     {
       "ref": "C3",
@@ -165,7 +171,9 @@
           "x_mm": 2.75,
           "y_mm": 0.0155
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R13",
@@ -186,7 +194,9 @@
           "x_mm": 11.4875,
           "y_mm": -7.1612
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R1",
@@ -207,7 +217,9 @@
           "x_mm": -5.627,
           "y_mm": 1.0795
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "C1",
@@ -228,7 +240,9 @@
           "x_mm": -6.77,
           "y_mm": 2.54
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "J7",
@@ -259,7 +273,9 @@
           "x_mm": 3.81,
           "y_mm": 3.1898
         }
-      ]
+      ],
+      "locked": true,
+      "populate": true
     },
     {
       "ref": "U2",
@@ -300,7 +316,9 @@
           "x_mm": -5.5716,
           "y_mm": -9.2821
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "Q3",
@@ -366,7 +384,9 @@
           "x_mm": 6.481,
           "y_mm": 1.2991
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "D2",
@@ -387,7 +407,9 @@
           "x_mm": 8.5315,
           "y_mm": -2.047
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R2",
@@ -408,7 +430,9 @@
           "x_mm": -2.4124,
           "y_mm": -12.755
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "J1",
@@ -459,7 +483,9 @@
           "x_mm": 5.65,
           "y_mm": 10.55
         }
-      ]
+      ],
+      "locked": true,
+      "populate": true
     },
     {
       "ref": "L2",
@@ -480,7 +506,9 @@
           "x_mm": -1.2706,
           "y_mm": -10.085
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "-",
@@ -496,7 +524,9 @@
           "x_mm": -10.25,
           "y_mm": 8.0
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "+",
@@ -512,7 +542,9 @@
           "x_mm": -9.35,
           "y_mm": -9.1
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "C2",
@@ -533,7 +565,9 @@
           "x_mm": -7.676,
           "y_mm": -10.943
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "C4",
@@ -554,7 +588,9 @@
           "x_mm": -7.2019,
           "y_mm": -3.633
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R3",
@@ -575,7 +611,9 @@
           "x_mm": -8.7525,
           "y_mm": -3.489
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R4",
@@ -596,7 +634,9 @@
           "x_mm": -7.239,
           "y_mm": -5.143
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "D3",
@@ -617,7 +657,9 @@
           "x_mm": -8.438,
           "y_mm": -1.2525
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R5",
@@ -638,7 +680,9 @@
           "x_mm": 0.8716,
           "y_mm": -12.7635
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "D1",
@@ -659,7 +703,9 @@
           "x_mm": 5.969,
           "y_mm": -11.684
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "C5",
@@ -680,7 +726,9 @@
           "x_mm": 10.3505,
           "y_mm": -3.595
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "C6",
@@ -701,7 +749,9 @@
           "x_mm": -11.645,
           "y_mm": 6.35
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R8",
@@ -722,7 +772,9 @@
           "x_mm": -9.945,
           "y_mm": 4.8895
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R7",
@@ -743,7 +795,9 @@
           "x_mm": -11.645,
           "y_mm": 3.3816
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "D5",
@@ -764,7 +818,9 @@
           "x_mm": -8.255,
           "y_mm": 6.3435
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R6",
@@ -815,7 +871,9 @@
           "x_mm": 9.7205,
           "y_mm": 3.3902
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "R9",
@@ -836,7 +894,9 @@
           "x_mm": 11.938,
           "y_mm": -5.4855
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "D4",
@@ -892,7 +952,9 @@
           "x_mm": -8.5655,
           "y_mm": 9.6995
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     },
     {
       "ref": "JP",
@@ -953,7 +1015,9 @@
           "x_mm": 9.0273,
           "y_mm": 9.7551
         }
-      ]
+      ],
+      "locked": true,
+      "populate": true
     },
     {
       "ref": "D6",
@@ -974,7 +1038,9 @@
           "x_mm": -12.521,
           "y_mm": -3.4316
         }
-      ]
+      ],
+      "locked": false,
+      "populate": true
     }
   ],
   "board": {
@@ -1818,7 +1884,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.3048,
       "via_count": 13,
-      "segment_count": 9
+      "segment_count": 9,
+      "fusion_total_length_mm": 9.1661,
+      "airwire_count": 0
     },
     {
       "name": "5V0",
@@ -1830,7 +1898,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 1.905,
       "via_count": 6,
-      "segment_count": 20
+      "segment_count": 20,
+      "fusion_total_length_mm": 23.0327,
+      "airwire_count": 0
     },
     {
       "name": "N$2",
@@ -1842,7 +1912,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 9
+      "segment_count": 9,
+      "fusion_total_length_mm": 13.261,
+      "airwire_count": 0
     },
     {
       "name": "MOTOR_ENABLE",
@@ -1854,7 +1926,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 0,
-      "segment_count": 3
+      "segment_count": 3,
+      "fusion_total_length_mm": 2.4583,
+      "airwire_count": 0
     },
     {
       "name": "SWIM",
@@ -1866,7 +1940,9 @@
       "min_width_mm": 0.2,
       "max_width_mm": 0.254,
       "via_count": 3,
-      "segment_count": 14
+      "segment_count": 14,
+      "fusion_total_length_mm": 34.5285,
+      "airwire_count": 0
     },
     {
       "name": "!NRST",
@@ -1878,7 +1954,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 25
+      "segment_count": 25,
+      "fusion_total_length_mm": 36.7358,
+      "airwire_count": 0
     },
     {
       "name": "9V0",
@@ -1890,7 +1968,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 1.651,
       "via_count": 1,
-      "segment_count": 20
+      "segment_count": 20,
+      "fusion_total_length_mm": 41.5484,
+      "airwire_count": 0
     },
     {
       "name": "BUTTON_SENSE",
@@ -1902,7 +1982,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 0,
-      "segment_count": 17
+      "segment_count": 17,
+      "fusion_total_length_mm": 31.8417,
+      "airwire_count": 0
     },
     {
       "name": "PS_ENABLE",
@@ -1914,7 +1996,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 23
+      "segment_count": 23,
+      "fusion_total_length_mm": 23.5686,
+      "airwire_count": 0
     },
     {
       "name": "N$6",
@@ -1926,7 +2010,9 @@
       "min_width_mm": 0.3048,
       "max_width_mm": 0.3048,
       "via_count": 0,
-      "segment_count": 4
+      "segment_count": 4,
+      "fusion_total_length_mm": 3.428,
+      "airwire_count": 0
     },
     {
       "name": "LED_LOW",
@@ -1938,7 +2024,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 11
+      "segment_count": 11,
+      "fusion_total_length_mm": 18.6811,
+      "airwire_count": 0
     },
     {
       "name": "LED_MEDIUM",
@@ -1950,7 +2038,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 13
+      "segment_count": 13,
+      "fusion_total_length_mm": 18.9596,
+      "airwire_count": 0
     },
     {
       "name": "LED_HIGH",
@@ -1962,7 +2052,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 14
+      "segment_count": 14,
+      "fusion_total_length_mm": 17.0484,
+      "airwire_count": 0
     },
     {
       "name": "LED_PURGE",
@@ -1974,7 +2066,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 13
+      "segment_count": 13,
+      "fusion_total_length_mm": 16.076,
+      "airwire_count": 0
     },
     {
       "name": "N$15",
@@ -1986,7 +2080,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 11
+      "segment_count": 11,
+      "fusion_total_length_mm": 14.5114,
+      "airwire_count": 0
     },
     {
       "name": "9V0_SENSE",
@@ -1998,7 +2094,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 13
+      "segment_count": 13,
+      "fusion_total_length_mm": 34.889,
+      "airwire_count": 0
     },
     {
       "name": "N$5",
@@ -2010,7 +2108,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 11
+      "segment_count": 11,
+      "fusion_total_length_mm": 25.792,
+      "airwire_count": 0
     },
     {
       "name": "N$7",
@@ -2022,7 +2122,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 11
+      "segment_count": 11,
+      "fusion_total_length_mm": 25.5432,
+      "airwire_count": 0
     },
     {
       "name": "N$8",
@@ -2034,7 +2136,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 12
+      "segment_count": 12,
+      "fusion_total_length_mm": 26.295,
+      "airwire_count": 0
     },
     {
       "name": "N$9",
@@ -2046,7 +2150,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 14
+      "segment_count": 14,
+      "fusion_total_length_mm": 27.3549,
+      "airwire_count": 0
     },
     {
       "name": "TX",
@@ -2058,7 +2164,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 10
+      "segment_count": 10,
+      "fusion_total_length_mm": 21.7724,
+      "airwire_count": 0
     },
     {
       "name": "RX",
@@ -2070,7 +2178,9 @@
       "min_width_mm": 0.254,
       "max_width_mm": 0.254,
       "via_count": 2,
-      "segment_count": 13
+      "segment_count": 13,
+      "fusion_total_length_mm": 24.0812,
+      "airwire_count": 0
     },
     {
       "name": "PS_SW",
@@ -2082,7 +2192,9 @@
       "min_width_mm": 1.651,
       "max_width_mm": 1.651,
       "via_count": 0,
-      "segment_count": 2
+      "segment_count": 2,
+      "fusion_total_length_mm": 4.2646,
+      "airwire_count": 0
     },
     {
       "name": "M-",
@@ -2094,7 +2206,9 @@
       "min_width_mm": 0.0,
       "max_width_mm": 0.0,
       "via_count": 0,
-      "segment_count": 0
+      "segment_count": 0,
+      "fusion_total_length_mm": 0.0,
+      "airwire_count": 0
     }
   ],
   "analysis": {
