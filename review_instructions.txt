@@ -213,6 +213,8 @@ These rules apply to every component you identify and every figure you quote (is
 
 9.  **Check claims of absence, and fixes, against the netlist.** Before writing that something is missing (a second input capacitor, a pull-up, a ground tie), list the members of the net or nets concerned from the schematic export in an evidence row, so the designer can check the claim. Before recommending a supply, signal or part as a fix, check in the export that it exists where you propose it and does not depend on the part being fixed: e.g. never suggest powering a regulator's EN pin from the rail that regulator produces.
 
+10. **Say what to add when the design's intent is missing.** When a check can't be completed because the design doesn't state its intent (maximum load current, input voltage range, ambient temperature, fuse rating), tell the designer exactly what to add and where: a text note on the sheet next to the net or part, e.g. `Max load: 6 A @ 12 V`, or an attribute on the part, e.g. `FUSE_RATING=15A/32V`. The next capture exports both (`notes[]` and `attributes`), and the next review uses them (rules 3 and 4).
+
 ### File Correlation Requirements
 
 Before making any recommendations, you MUST correlate and cross-reference ALL provided design files:
@@ -278,6 +280,8 @@ Per-entry `evidence[]` rows carry the parametric tables and pin maps that used t
 Every row must set `source`. The validator (see closing step) cross-references `evidence[].source` against every PDF / sch / brd JSON you consumed; uncited inputs cause review failure. `source_documents[]` at the top level should declare every input you read so coverage is explicit.
 
 **Never embed parameter tables in the `description` string.** They will not render correctly and the validator cannot count them. Use `evidence[]`.
+
+**Write `description` as short paragraphs separated by a blank line** (`\n\n` in the JSON): first what the circuit is for and what the design intends, then the facts in this design, then the consequence. The report shows each paragraph separately, so a reader who is not an electrical engineer can follow it one step at a time. Calculations go in evidence rows (Part Data rule 8), not here. Name a sheet ("the note on sheet 2") only when the design has more than one.
 
 ### Structured Findings Output
 

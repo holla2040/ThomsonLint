@@ -80,6 +80,8 @@ header .meta { font-size: .85rem; color: #64748b; margin-top: 4px; }
 .card-details.open { display: block; }
 .card-details dt { font-weight: 600; margin-top: 10px; color: #334155; font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; }
 .card-details dd { margin-left: 0; margin-top: 4px; }
+.card-details dd p.para { margin: 0 0 8px; }
+.card-details dd p.para:last-child { margin-bottom: 0; }
 .card-details dd p { margin-bottom: 4px; }
 .card-details ul { margin-left: 24px; margin-top: 4px; }
 .evidence-table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: .82rem; background: #fafbfc; border: 1px solid #e2e8f0; border-radius: 4px; overflow: hidden; }
@@ -471,10 +473,17 @@ function buildEvidenceHtml(evidence) {
   return html;
 }
 
+function paragraphs(text) {
+  // Blank-line-separated paragraphs, one step each (issue #44); a single
+  // newline is a line break.
+  return String(text).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+    .map(p => `<p class="para">${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+}
+
 function buildDetails(item) {
   let details = "";
   if (item.scope) details += `<dt>Scope</dt><dd>${esc(item.scope)}</dd>`;
-  if (item.description) details += `<dt>Description</dt><dd>${esc(item.description)}</dd>`;
+  if (item.description) details += `<dt>Description</dt><dd>${paragraphs(item.description)}</dd>`;
   const evHtml = buildEvidenceHtml(item.evidence);
   if (evHtml) details += `<dt>Evidence</dt><dd>${evHtml}</dd>`;
   if (item.component_id && item.component_id.length) details += `<dt>Components</dt><dd>${item.component_id.map(esc).join(", ")}</dd>`;

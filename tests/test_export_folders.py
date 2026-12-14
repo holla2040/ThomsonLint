@@ -777,3 +777,16 @@ def test_scope_is_in_the_schema_and_required_by_the_validator(tmp_path):
     errors = []
     validate_findings.check_field_completeness(doc, errors, [])
     assert errors == ["issues[0] (DFM_LIB_002): missing scope ('Schematic' or 'Board', issue #41)."]
+
+
+def test_description_paragraphs(tmp_path):
+    # Turbo's #44 request: one step per paragraph.
+    src = gen_report.HTML_TEMPLATE
+    fn = src[src.index("function paragraphs"):src.index("function buildDetails")]
+    got = _run_js(tmp_path, "const esc = s => String(s).replace(/</g, '&lt;');\n" + fn + """
+console.log(JSON.stringify([paragraphs("Intent.\\n\\nFacts: a<b\\nline two.\\n \\n\\nResult."),
+                            paragraphs("One paragraph.")]));
+""")
+    assert got[0] == ('<p class="para">Intent.</p><p class="para">Facts: a&lt;b<br>line two.</p>'
+                      '<p class="para">Result.</p>')
+    assert got[1] == '<p class="para">One paragraph.</p>'
