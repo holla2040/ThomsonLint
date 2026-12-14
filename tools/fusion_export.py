@@ -55,7 +55,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fusion_bridge import DEFAULT_SHARE, BridgeError, FusionBridge, to_fusion_path
+from fusion_bridge import (DEFAULT_SHARE, MAX_PAGES, BridgeError, FusionBridge,
+                           to_fusion_path, truncated_read)
 from run_history import _repo_rel, clear_generated, now_export_date, snapshot_run
 import fusion_scripts
 
@@ -833,16 +834,16 @@ class Exporter:
         """
         items: list[dict] = []
         offset = 0
-        for _ in range(100):  # runaway guard
+        for _ in range(MAX_PAGES):  # runaway guard; never a partial result
             o = dict(obj or {})
             o["pagination"] = {"limit": page, "offset": offset}
             resp = self.bridge.read(entity, o)
             batch = resp.get("items", [])
             if not batch:
-                break
+                return items
             items.extend(rows_to_mm(batch, resp.get("coordinate_unit")))
             offset += len(batch)
-        return items
+        raise truncated_read(entity, len(items))
 
     def _dispatch(self, command: str) -> None:
         result = self.bridge.run_eagle(command)
@@ -932,14 +933,14 @@ class Exporter:
             try:
                 attrs = self._read(entity)
                 if not attrs and parts:
-                    # Some servers only surface attributes under a part filter.
-                    flt = lambda p: {"filters": [{  # noqa: E731
-                        "property": "part_object_id", "op": "eq",
-                        "value": p["object_id"]}]}
-                    if self._read(entity, flt(parts[0])):
-                        attrs = []
-                        for p in parts:
-                            attrs.extend(self._read(entity, flt(p)))
+                    # Some servers only surface attributes under a part
+                    # filter. Ask for every part: probing only the first one
+                    # missed a DNP on a later part when the first had no
+                    # attributes.
+                    for p in parts:
+                        attrs.extend(self._read(entity, {"filters": [{
+                            "property": "part_object_id", "op": "eq",
+                            "value": p["object_id"]}]}))
             except (BridgeError, ValueError, KeyError, TypeError) as exc:
                 last_exc = exc      # entity unknown on this build
                 continue
@@ -1027,8 +1028,13 @@ class Exporter:
             # EDIT .brd would create an empty board in the user's design.
             raise NoBoardError("this design has no board")
         if has is None:
-            print("could not tell whether the design has a board; switching "
-                  "to it anyway", file=sys.stderr)
+            # EDIT .brd on a design without a board creates one; when Fusion
+            # can't say, don't risk it.
+            raise CaptureError(
+                "could not tell whether this design has a board (Fusion did not "
+                "report the design's files); not switching to the board, since "
+                "that would create one if there is none. Open the board tab and "
+                "capture again, or capture the schematic only (--no-board).")
         self._dispatch("EDIT .brd;")
         for _ in range(20):
             if self._read("electronics.Board", {"pagination": {"limit": 1, "offset": 0}}):
@@ -1656,10 +1662,11 @@ class Exporter:
         # skips (e.g. wire stubs) are only present when this is true.
         board = self._read("electronics.Board")
         checked = board[0].get("checked") if board and "checked" in board[0] else None
+        now = self._now()   # read once: the two keys must never differ
         return {
             "version": VERSION,
-            "export_date": self._now(),
-            "generated": self._now(),   # pre-#25 name of export_date; kept for old readers
+            "export_date": now,
+            "generated": now,   # pre-#25 name of export_date; kept for old readers
             "source": ("fusion electronics.Error (DRC run by this capture)"
                        if ran_at_capture else
                        "fusion electronics.Error (last DRC run in Fusion)"),
@@ -1745,10 +1752,11 @@ class Exporter:
             "details": [x for x in (e.get("s") or []) if x],
             "signature": e.get("signature", ""),
         } for e in res["errors"]]
+        now = self._now()   # read once: the two keys must never differ
         doc = {
             "version": VERSION,
-            "export_date": self._now(),
-            "generated": self._now(),   # pre-#25 name of export_date; kept for old readers
+            "export_date": now,
+            "generated": now,   # pre-#25 name of export_date; kept for old readers
             "source": ("fusion Schematic.errors (ERC run by this capture)"
                        if res.get("ran") else
                        "fusion Schematic.errors (last ERC run in Fusion)"),

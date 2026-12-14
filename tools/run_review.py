@@ -327,6 +327,15 @@ def summarize(envelope_text: str) -> tuple[str, object]:
     return "\n".join(lines), doc.get("structured_output")
 
 
+def _file_state(path: Path):
+    """What a file is now (None if absent): its bytes and mtime, so a rewrite
+    is noticed even when the size stays the same."""
+    try:
+        return path.stat().st_mtime_ns, path.read_bytes()
+    except OSError:
+        return None
+
+
 def _rel(path: Path) -> str:
     try:
         return Path(path).relative_to(REPO_ROOT).as_posix()
@@ -414,6 +423,10 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
                                                     scope=args.scope),
                                model, budget, schema_text)
         envelope_path = folder / ".claude.output"
+        # A findings file already here (a --no-capture run keeps the last
+        # one) must not pass for this run's: note it, and use it afterwards
+        # only if the reviewer rewrote it.
+        before = _file_state(findings)
         # ``python`` in the reviewer's validator calls must be this
         # interpreter (a venv has jsonschema; the system python may not).
         env = dict(os.environ)
@@ -431,8 +444,14 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
 
         # Claude sometimes doesn't write the findings file itself (e.g. its
         # gen_report call was blocked for approval); recover it from the
-        # envelope's structured output, as run_review.sh does.
-        if not findings.exists():
+        # envelope's structured output, as run_review.sh does. A file left
+        # from an earlier run is not this run's findings.
+        written = findings.exists() and _file_state(findings) != before
+        if not written:
+            if structured is None and findings.exists():
+                raise PipelineError(
+                    f"the reviewer produced no findings, and {_rel(findings)} is "
+                    "from an earlier run; nothing was reported.")
             findings.write_text(_jq_raw(structured) + "\n", encoding="utf-8")
         print(f"      Findings : {_rel(findings)}")
     except PipelineError as exc:

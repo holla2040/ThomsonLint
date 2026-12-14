@@ -27,6 +27,7 @@ Exit code 0 if all hard checks pass, 1 otherwise. Soft warnings do not fail.
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -118,6 +119,15 @@ def out_of_scope(path: Path, scope: str) -> bool:
     return False
 
 
+def cites(source: str, name: str) -> bool:
+    """Whether ``source`` names the file ``name`` as a whole: at the start or
+    after a path separator, space, quote, bracket or punctuation, and not
+    followed by more of a file name. Names may contain spaces
+    ("TVS - SMF5.0A - SOD-123FL - NA.pdf")."""
+    pat = r"(?:^|(?<=[\s/\\'\"(\[,;:=]))" + re.escape(name) + r"(?![\w-]|\.\w)"
+    return re.search(pat, source) is not None
+
+
 def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
     """Every PDF / sch / brd export in findings_dir must be cited, except, in a
     partial review, the inputs outside its ``review_scope``."""
@@ -130,9 +140,11 @@ def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
     cited = []
     uncited = []
     for path in inputs:
-        # Cited if the filename or path appears in any evidence.source string.
+        # Cited if the filename or path appears in an evidence.source as a
+        # whole name: "different-part.pdf" does not cite "part.pdf".
         rel = os.path.relpath(path, REPO_ROOT)
-        if any(path.name in s or rel in s for s in sources):
+        if any(cites(s, path.name) or cites(s, rel) or cites(s, rel.replace(os.sep, "/"))
+               for s in sources):
             cited.append(path)
         else:
             uncited.append(path)

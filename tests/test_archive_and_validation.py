@@ -14,7 +14,6 @@ import run_history as history
 
 
 @pytest.mark.parametrize("operation", ["snapshot", "cleanup"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Prefix matching includes other designs after - or _")
 def test_flat_folder_with_related_designs(tmp_path, operation):
     for key in ("temp", "temp_sensor", "temp-v2"):
         for side in ("sch", "brd"):
@@ -41,7 +40,6 @@ def test_legacy_and_malformed_dates(tmp_path):
     assert history.run_stamp([bad]) != first
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Equal file size and integer mtime mask changed export bytes")
 def test_archive_refresh_uses_current_content(tmp_path):
     path = tmp_path / "d-thomson-export-sch.json"
     for n in [1, 2]:
@@ -51,7 +49,6 @@ def test_archive_refresh_uses_current_content(tmp_path):
     assert (dest / path.name).read_bytes() == path.read_bytes()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Different captures in the same minute overwrite history")
 def test_distinct_same_minute_captures_remain_recoverable(tmp_path):
     path = tmp_path / "d-thomson-export-sch.json"
     for sheets in (1, 12):
@@ -105,7 +102,6 @@ def test_validator_cli_input_rules_and_warnings(tmp_path):
     assert "missing.pdf" in result.stdout and "missing source" in result.stdout
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Substring of another filename counts as a citation")
 def test_citing_other_filename_does_not_cover_input(tmp_path):
     doc = json.loads((ROOT / "tests/sample_findings.json").read_bytes())
     (tmp_path / "part.pdf").touch()

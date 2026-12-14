@@ -67,8 +67,6 @@ def test_second_page_refused(monkeypatch, normalize):
 
 
 @pytest.mark.parametrize("normalize", [False, True])
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="100-page guard silently returns an incomplete export")
 def test_runaway_guard_rejects_partial_results(monkeypatch, normalize):
     pages = {i: {"items": [{"x": i}]} for i in range(101)}
     pages[101] = {"items": []}

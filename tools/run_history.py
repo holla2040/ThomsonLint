@@ -15,6 +15,7 @@ no export JSON can be read.
 
 from __future__ import annotations
 
+import filecmp
 import json
 import re
 import shutil
@@ -40,8 +41,41 @@ def now_export_date() -> str:
     return time.strftime(EXPORT_DATE_FMT).lstrip("0").replace("/0", "/")
 
 
+# What follows the design part of a generated file's name.
+_NAME_MARKERS = ("-thomson-export-", "-img-")
+_NAME_TAILS = ("-findings.json", "-review.html")
+# Editor suffixes a capture adds after the design name (temp_sch, comet-brd);
+# the same list as fusion_export.design_key.
+_EDITOR_SUFFIXES = ("schematic", "sch", "board", "brd", "pcb")
+
+
+def _file_design(name: str) -> str | None:
+    """The design part of a generated file's name, or None."""
+    for marker in _NAME_MARKERS:
+        if marker in name:
+            return name[:name.index(marker)]
+    for tail in _NAME_TAILS:
+        if name.endswith(tail):
+            return name[:-len(tail)]
+    return None
+
+
 def _owned(name: str, key: str) -> bool:
-    return name.startswith(key + "-") or name.startswith(key + "_")
+    """Whether ``name`` is one of design ``key``'s files. Exact: in a shared
+    (legacy flat) folder, ``temp`` must not claim ``temp_sensor_sch-…`` or
+    ``temp-v2_brd-…``."""
+    base = _file_design(name)
+    if base is None:
+        return False
+    if base == key:
+        return True
+    low = base.lower()
+    for suf in _EDITOR_SUFFIXES:
+        for sep in ("_", "-"):
+            tail = sep + suf
+            if low.endswith(tail) and base[: -len(tail)] == key:
+                return True
+    return False
 
 
 def generated_files(out: Path, key: str, kinds=ALL_KINDS) -> list[Path]:
@@ -108,15 +142,35 @@ def rewrite_paths(doc, mapping: dict[str, str]):
     return walk(doc)
 
 
+def _same_bytes(a: Path, b: Path) -> bool:
+    return (b.is_file() and a.stat().st_size == b.stat().st_size
+            and filecmp.cmp(a, b, shallow=False))
+
+
 def _copy(src: Path, dst: Path) -> bool:
-    """Copy unless ``dst`` already is this file (same size and mtime)."""
-    if dst.is_file():
-        s, d = src.stat(), dst.stat()
-        if s.st_size == d.st_size and int(s.st_mtime) == int(d.st_mtime):
-            return False
+    """Copy unless ``dst`` already holds the same bytes. Size and mtime are
+    not enough: a rewritten export can keep both."""
+    if _same_bytes(src, dst):
+        return False
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
     return True
+
+
+def _history_folder(out: Path, stamp: str, files: list[Path]) -> Path:
+    """``history/<stamp>/`` for this run. A later copy of the same run
+    refreshes that folder; a different capture with the same stamp (two in
+    one minute) gets ``<stamp>-2``, ``-3`` ... so neither is overwritten. A
+    run is the same when its export JSONs are byte-identical to the copy."""
+    exports = [f for f in files if "-thomson-export-" in f.name]
+    n = 1
+    while True:
+        dest = out / "history" / (stamp if n == 1 else f"{stamp}-{n}")
+        if not dest.exists() or all(
+                not (dest / f.relative_to(out)).exists()
+                or _same_bytes(f, dest / f.relative_to(out)) for f in exports):
+            return dest
+        n += 1
 
 
 def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | None:
@@ -136,7 +190,7 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | No
                      and not any("-thomson-export-" in f.name for f in files)):
         return None
     stamp = run_stamp(files)
-    dest = out / "history" / stamp
+    dest = _history_folder(out, stamp, files)
     findings, reports = [], []
     for src in files:
         rel = src.relative_to(out)

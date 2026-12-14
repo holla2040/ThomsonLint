@@ -219,6 +219,17 @@ def wsl_to_windows(path: str) -> str:
     return f"{drive}:\\{rest}"
 
 
+# Pages read before a read is treated as runaway (a server ignoring the
+# offset would otherwise loop forever). Hitting it is an error, never a
+# silently shortened result: an export missing rows looks complete.
+MAX_PAGES = 100
+
+
+def truncated_read(entity_type: str, rows: int) -> "BridgeError":
+    return BridgeError(f"read of {entity_type} did not end after {MAX_PAGES} pages "
+                       f"({rows} rows): refusing to return a partial result")
+
+
 class FusionBridge:
     """One HTTP session to Fusion's local endpoint.
 
@@ -319,15 +330,15 @@ class FusionBridge:
         """Read every row of an entity: loop offsets until an empty batch."""
         items: list[dict] = []
         offset = 0
-        for _ in range(100):  # runaway guard
+        for _ in range(MAX_PAGES):  # runaway guard
             o = dict(obj or {})
             o["pagination"] = {"limit": page, "offset": offset}
             batch = self.read(entity_type, o).get("items", [])
             if not batch:
-                break
+                return items
             items.extend(batch)
             offset += len(batch)
-        return items
+        raise truncated_read(entity_type, len(items))
 
     # -- dispatch -----------------------------------------------------------
 

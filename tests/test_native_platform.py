@@ -575,7 +575,6 @@ def test_new_reviewer_file_wins_and_overrides_reach_cli(tmp_path, monkeypatch):
     assert "New reviewer file" in (tmp_path / "exports/demo-review.html").read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Existing stale findings mask fresh structured output")
 def test_no_capture_does_not_publish_stale_findings(tmp_path, monkeypatch):
     doc = _sample_findings()
     doc["issues"][0]["summary"] = "Fresh response"

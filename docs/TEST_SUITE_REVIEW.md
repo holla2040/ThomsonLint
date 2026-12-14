@@ -10,21 +10,21 @@ Four deliberate faults were each applied in a separate Python process. All four 
 
 ### Open defects
 
-Each row has a strict expected failure. Remove the marker once the corresponding behavior is fixed. The editor cases observe commands in a simulated session and do not modify a live design.
+Each row had a strict expected failure. Ten of the eleven are fixed in production code and their markers removed (14 December 2026). The sheet-switching row remains open: with no board to hop to, Fusion gives no way to read which sheet is open, so any first `EDIT .S<n>` may be a no-op and arm the dialog latch; changing the order would only move the problem. The editor cases observe commands in a simulated session and do not modify a live design.
 
-| Area | Reproduced behavior | Cases |
-|---|---|---:|
-| Attributes | Filter-only servers lose DNP on a later part when the first has no attributes. | 1 |
-| Flat folders | Snapshot and cleanup include other designs whose names extend the key with a hyphen or underscore. | 2 |
-| Archive refresh | Changed bytes are ignored when size and integer modification time match. | 1 |
-| Archive retention | Two distinct captures in one minute overwrite the earlier copy. | 1 |
-| Input citations | Citing a longer filename satisfies a shorter filename by substring. | 1 |
-| Pagination | Both readers silently truncate a 101-page result at 100 pages. | 2 |
-| Sheet switching | Missing board and failed switch both trigger a no-op edit on sheet 2. | 2 |
-| Unknown board | Exhausted parent lookup still dispatches a command that can create a board. | 1 |
-| DRC dates | Compatibility timestamps can differ when capture crosses a minute. | 1 |
-| Review freshness | Old findings override fresh structured output in no-capture mode. | 1 |
-| Report triage | Reordering issues with the same rule ID assigns acceptance to the wrong issue. | 1 |
+| Area | Reproduced behavior | Cases | Status |
+|---|---|---:|---|
+| Attributes | Filter-only servers lose DNP on a later part when the first has no attributes. | 1 | Fixed: every part is queried |
+| Flat folders | Snapshot and cleanup include other designs whose names extend the key with a hyphen or underscore. | 2 | Fixed: exact design-name match |
+| Archive refresh | Changed bytes are ignored when size and integer modification time match. | 1 | Fixed: copies compare bytes |
+| Archive retention | Two distinct captures in one minute overwrite the earlier copy. | 1 | Fixed: `<stamp>-2`, `-3` ... |
+| Input citations | Citing a longer filename satisfies a shorter filename by substring. | 1 | Fixed: whole-name match |
+| Pagination | Both readers silently truncate a 101-page result at 100 pages. | 2 | Fixed: the guard raises |
+| Sheet switching | Missing board and failed switch both trigger a no-op edit on sheet 2. | 2 | **Open** (see above) |
+| Unknown board | Exhausted parent lookup still dispatches a command that can create a board. | 1 | Fixed: the board pass stops |
+| DRC dates | Compatibility timestamps can differ when capture crosses a minute. | 1 | Fixed: one clock read (DRC and ERC) |
+| Review freshness | Old findings override fresh structured output in no-capture mode. | 1 | Fixed: only a file this run wrote counts |
+| Report triage | Reordering issues with the same rule ID assigns acceptance to the wrong issue. | 1 | Fixed: rule + summary keys; old keys migrate |
 
 ## Original review
 

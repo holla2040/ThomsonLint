@@ -131,7 +131,6 @@ def test_extra_schematic_cases():
     assert doc["analysis"]["differential_pairs"][0]["positive"] == "USB_P"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Filtered lookup stops at an attribute-free first part")
 def test_only_later_part_has_dnp():
     bridge = Replay()
     read = bridge.read

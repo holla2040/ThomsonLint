@@ -298,7 +298,6 @@ def test_drc_export_uses_export_date(monkeypatch):
         (2.54, -0.508, str(i)) for i in (0, 1, 2, 9)]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="DRC aliases read the clock twice across a minute boundary")
 def test_drc_timestamp_aliases_cannot_diverge(monkeypatch):
     stamps = iter(["12/14/2026 3:43 PM", "12/14/2026 3:44 PM"])
     monkeypatch.setattr(fx, "now_export_date", lambda: next(stamps))
@@ -410,7 +409,12 @@ class EditorBridge:
                 items = [{"name": "d brd"}]
         return {"coordinate_unit": "mm", "items": items}
 
-    def execute_script(self, _src):
+    def execute_script(self, src):
+        # Fusion answers the board check (#26); an unknown answer now stops
+        # the board pass instead of risking EDIT .brd creating a board.
+        if src == fx.HAS_BOARD_SCRIPT:
+            return {"success": True,
+                    "message": "THOMSONLINT_BOARD " + ("yes" if self.has_board else "no")}
         return {"success": True}
 
     def run_eagle(self, command):
@@ -539,7 +543,6 @@ def test_board_check_exhausts_delayed_parent(monkeypatch):
     assert bridge.calls == 10 and not bridge.commands
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Unknown parent still dispatches board creation command")
 def test_unknown_board_status_does_not_request_creation(monkeypatch):
     monkeypatch.setattr(fx.time, "sleep", lambda seconds: None)
     bridge = BoardCheckBridge(["fsch"], lag=100)
@@ -858,3 +861,33 @@ console.log(JSON.stringify([paragraphs("Intent.\\n\\nFacts: a<b\\nline two.\\n \
     assert got[0] == ('<p class="para">Intent.</p><p class="para">Facts: a&lt;b<br>line two.</p>'
                       '<p class="para">Result.</p>')
     assert got[1] == '<p class="para">One paragraph.</p>'
+
+
+def test_triage_statuses_follow_the_issue_and_old_keys_migrate(tmp_path):
+    """Statuses are keyed by rule + summary, not list position; statuses
+    saved under the old "rule:index" keys move to those issues once."""
+    src = gen_report.HTML_TEMPLATE
+    code = src[src.index("let statuses = loadStatuses();"):src.index("function init()")]
+    script = """
+function ruleIdStr(r) { return Array.isArray(r) ? r.join(", ") : (r || ""); }
+let saved = null;
+function saveStatuses(s) { saved = JSON.parse(JSON.stringify(s)); }
+const ISSUES = %s;
+function loadStatuses() { return %s; }
+""" + code + """
+console.log(JSON.stringify({keys: ISSUES.map((i, n) => findingKey(i, n)), statuses, saved}));
+"""
+    a = {"rule_id": "R1", "summary": "first"}
+    b = {"rule_id": "R1", "summary": "second"}
+    c = {"rule_id": ["R2", "R3"], "summary": "first"}
+    old = {"R1:0": "Accept", "R2,R3:2": "Ignore"}
+    got = _run_js(tmp_path, script % (json.dumps([a, b, c]), json.dumps(old)))
+    ka, kb, kc = got["keys"]
+    assert len({ka, kb, kc}) == 3
+    assert got["statuses"] == {ka: "Accept", kc: "Ignore"} and got["saved"] == got["statuses"]
+    # the same issues reordered keep their own keys, so nothing transfers
+    again = _run_js(tmp_path, script % (json.dumps([b, c, a]), json.dumps(got["statuses"])))
+    assert again["keys"] == [kb, kc, ka] and again["saved"] is None
+    # exact repeats are told apart
+    dup = _run_js(tmp_path, script % (json.dumps([a, a]), "{}"))
+    assert dup["keys"][0] != dup["keys"][1]

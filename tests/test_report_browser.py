@@ -90,7 +90,6 @@ return [accepted, document.querySelector("#stats").textContent, localStorage.get
     assert reopened[0] == result["literal"] and "Ignored: 1" in reopened[1] and reopened[2] is None
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Rule plus array index transfers triage to another issue on reorder")
 def test_reordered_issues_do_not_inherit_each_others_status(tmp_path):
     doc = json.loads((ROOT / "tests/sample_findings.json").read_bytes())
     doc["issues"] = doc["issues"][:2]
