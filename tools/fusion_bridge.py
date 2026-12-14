@@ -306,7 +306,14 @@ class FusionBridge:
         args: dict = {"entity_type": entity_type}
         if obj:
             args["object"] = obj
-        return self.call_tool("fusion_mcp_electronics_read", args)
+        resp = self.call_tool("fusion_mcp_electronics_read", args)
+        # A refused read (unknown entity_type, bad filter) comes back as
+        # {"error": "Validation failed ..."} with no "items". Treating that as
+        # "no rows" hid the removal of electronics.Attribute in 2707.1.23:
+        # every part silently lost its attributes.
+        if isinstance(resp, dict) and "items" not in resp and resp.get("error"):
+            raise BridgeError(f"read of {entity_type} refused: {resp['error']}")
+        return resp
 
     def read_all(self, entity_type: str, obj: dict | None = None, page: int = 1000) -> list[dict]:
         """Read every row of an entity: loop offsets until an empty batch."""

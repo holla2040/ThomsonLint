@@ -70,18 +70,23 @@ _HS_TOKENS = ("USB", "ETH", "HDMI", "PCIE", "SATA", "MIPI", "LVDS")
 PIN_DIRECTION = {0: "NC", 1: "IN", 2: "OUT", 3: "IO", 4: "OC",
                  5: "PWR", 6: "PAS", 7: "HIZ", 8: "SUP"}
 
-# adsk.electron.ErrorTypes / ErrorStates (preview API).
-DRC_TYPE = {0: "warning", 1: "failure", 2: "consistency", 3: "airwire"}
+# adsk.electron.ErrorTypes / ErrorStates (preview API). The ErrorTypes enum
+# says Warning 0, Failure 1, Consistency 2, Airwire 3, but both
+# ``Error.errorType`` and the row field ``type`` are one higher: measured on
+# 2707.1.23, warnings ("Wire Stub", ERC warnings) read 1, errors ("Overlap",
+# "Clearance", "Board Outline Clearance") read 2 and airwires read 4
+# (api-probe-2707.1.23 section 4.4). 3 = consistency is inferred, not seen.
+DRC_TYPE = {1: "warning", 2: "failure", 3: "consistency", 4: "airwire"}
 DRC_STATE = {0: "active", 1: "processed", 2: "approved"}
 
 
 def drc_type_name(row: dict):
     """Name an ``electronics.Error`` row's type.
 
-    The schema documents 3 as airwire, but live airwire rows read ``type: 4``
-    (description "Air Wire", layer 19; seen on Fusion 2707.0.73 and 2707.1.13).
-    So an airwire is recognised by its description, and only other rows use the
-    schema's enum. An unknown number is passed through unchanged.
+    Live values are the documented enum plus one (see ``DRC_TYPE``). An
+    airwire is also recognised by its description, so it is named correctly
+    even if the number moves again. An unknown number is passed through
+    unchanged.
     """
     if str(row.get("description", "")).strip().lower() == "air wire":
         return "airwire"
@@ -715,6 +720,38 @@ class Exporter:
         return {d["name"]: bool(d.get("isModified"))
                 for d in resp.get("results", []) if "name" in d}
 
+    # Part attributes moved between builds: 2707.1.23 removed
+    # ``electronics.Attribute`` from the read tool (the call fails validation)
+    # and serves the same data as ``electronics.PartAttribute``; 2707.0.73 and
+    # 2707.1.13 only know the old name. Try the new one first.
+    ATTRIBUTE_ENTITIES = ("electronics.PartAttribute", "electronics.Attribute")
+
+    def _read_part_attributes(self, parts: list[dict]) -> list[dict]:
+        """Rows with ``part_object_id`` / ``name`` / ``value`` for every part."""
+        last_exc: Exception | None = None
+        for entity in self.ATTRIBUTE_ENTITIES:
+            try:
+                attrs = self._read(entity)
+                if not attrs and parts:
+                    # Some servers only surface attributes under a part filter.
+                    flt = lambda p: {"filters": [{  # noqa: E731
+                        "property": "part_object_id", "op": "eq",
+                        "value": p["object_id"]}]}
+                    if self._read(entity, flt(parts[0])):
+                        attrs = []
+                        for p in parts:
+                            attrs.extend(self._read(entity, flt(p)))
+            except (BridgeError, ValueError, KeyError, TypeError) as exc:
+                last_exc = exc      # entity unknown on this build
+                continue
+            self.attribute_entity = entity
+            return attrs
+        print(f"WARNING: part attributes are unreadable on this Fusion build "
+              f"({last_exc}); DNP/DNI attributes and LCSC/MPN are missing from "
+              "the export", file=sys.stderr)
+        self.attribute_entity = None
+        return []
+
     def ensure_schematic(self) -> None:
         if self._read("electronics.Sheet", {"pagination": {"limit": 1, "offset": 0}}):
             return
@@ -798,18 +835,7 @@ class Exporter:
         except (BridgeError, ValueError, KeyError):
             notes = None    # a build without the entity: no notes, not an empty list
 
-        attrs = self._read("electronics.Attribute")
-        if not attrs and parts:
-            # Some servers only surface attributes under a part filter.
-            probe = self._read("electronics.Attribute", {"filters": [
-                {"property": "part_object_id", "op": "eq",
-                 "value": parts[0]["object_id"]}]})
-            if probe:
-                attrs = []
-                for p in parts:
-                    attrs.extend(self._read("electronics.Attribute", {"filters": [
-                        {"property": "part_object_id", "op": "eq",
-                         "value": p["object_id"]}]}))
+        attrs = self._read_part_attributes(parts)
         attrs_by_part: dict[int, dict[str, str]] = {}
         for a in attrs:
             pid = a.get("part_object_id", 0)
@@ -1482,10 +1508,36 @@ def finalize_documents(exp: Exporter, args) -> None:
         _write_json(doc, path)
 
 
+def check_read_source(info: dict, row_name: str) -> None:
+    """Warn when the rows being read are not the active document's.
+
+    Fusion 2707.1.23: with an Electronics Design (.fprj) tab active and several
+    designs open, ``fusion_mcp_electronics_read`` silently returns another
+    open design's schematic. ``leave_design_document`` avoids the known case;
+    this catches any other by comparing the active document's name ("comet
+    sch") with the file the rows come from (".../comet sch.sch"). The result
+    is recorded in the export as ``read_source_matches``.
+    """
+    if not info.get("available") or not info.get("name") or not row_name:
+        return
+    stem = row_name.replace("\\", "/").rsplit("/", 1)[-1]
+    if "." in stem[1:]:
+        stem = stem.rsplit(".", 1)[0]
+    info["read_source"] = stem
+    info["read_source_matches"] = stem.strip().lower() == info["name"].strip().lower()
+    if not info["read_source_matches"]:
+        print(f"WARNING: the active document is '{info['name']}' but Fusion's "
+              f"read tool is returning '{stem}'. With several designs open and "
+              "a design tab active, reads can come from the wrong design — "
+              "activate this design's schematic tab and capture again.",
+              file=sys.stderr)
+
+
 def cmd_sch(exp: Exporter, args) -> None:
     exp.ensure_schematic()
     out = _out_dir(exp, args, board_side=False)
     info = exp.document_info()
+    check_read_source(info, (exp._read("electronics.Schematic") or [{}])[0].get("name", ""))
     doc = exp.gather_schematic()
     doc["project"]["document"] = info
     name = _design_name(exp, board_side=False)
@@ -1615,6 +1667,7 @@ def cmd_brd(exp: Exporter, args) -> None:
     exp.ensure_board()
     out = _out_dir(exp, args, board_side=True)
     info = exp.document_info()
+    check_read_source(info, (exp._read("electronics.Board") or [{}])[0].get("name", ""))
     brd, stack = exp.gather_board()
     apply_copper_weights(stack, out)
     brd["document"] = info

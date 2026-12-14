@@ -17,9 +17,12 @@ def test_live_airwire_row_is_named_airwire():
     assert fx.drc_type_name(row) == "airwire"
 
 
-def test_other_rows_use_the_schema_enum():
-    assert fx.drc_type_name({"description": "Board Outline Clearance", "type": 2}) == "consistency"
-    assert fx.drc_type_name({"description": "Overlap", "type": 1}) == "failure"
+def test_other_rows_use_the_measured_numbers():
+    # Measured on 2707.1.23: the row's type is the documented enum plus one.
+    assert fx.drc_type_name({"description": "Wire Stub", "type": 1}) == "warning"
+    assert fx.drc_type_name({"description": "Board Outline Clearance", "type": 2}) == "failure"
+    assert fx.drc_type_name({"description": "Overlap", "type": 2}) == "failure"
+    assert fx.drc_type_name({"description": "x", "type": 4}) == "airwire"
 
 
 def test_unknown_type_passes_through():
