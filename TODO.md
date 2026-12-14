@@ -244,7 +244,7 @@ Friction points observed during a real review run (Comet board, May 2026). Each 
 
 ### 7.3 Schematic-pin-name → board-pad-number mapping is missing from exports
 
--   `[ ]` Schematic export gives pin names like `"VCAP"`, `"PC4(HS)/TIM1_CH4/CLK_CCO/AIN2"`. Board export gives numeric pads `1..N`. Nothing in either file links the two, so proximity rules (e.g., "VCAP cap within 2 mm of VCAP pin") have to infer the mapping from manufacturer datasheet pinouts.
+-   `[x]` (Fusion 2707.1.23+, direct capture) `components[].pin_map` in the schematic export maps each pin name to its pad numbers — `tools/fusion_export.py`, from `InstancePin.padNumbers`. Not available from the ULP or on older builds. Original item: Schematic export gives pin names like `"VCAP"`, `"PC4(HS)/TIM1_CH4/CLK_CCO/AIN2"`. Board export gives numeric pads `1..N`. Nothing in either file links the two, so proximity rules (e.g., "VCAP cap within 2 mm of VCAP pin") have to infer the mapping from manufacturer datasheet pinouts.
 -   **Fix:** in `fusion-electronics-export.ulp`, emit one of:
     -   A `pin_map` per component in the schematic export: `{"ref":"U1", "pin_map":{"VCAP":"8","VDD":"9","VSS":"7", ...}}`, OR
     -   Extend each entry in the schematic `pins` array with the geometric pad number that matches the board export.
@@ -252,7 +252,7 @@ Friction points observed during a real review run (Comet board, May 2026). Each 
 
 ### 7.4 False-positive floating-input on regulator FB pins
 
--   `[ ]` Schematic export's `analysis.floating_inputs` flags `U2 pin FB` even though FB is a closed feedback divider (R3/R4) with C-to-GND. The check appears to be "pin direction = IN and net has no driver."
+-   `[ ]` (Half done on Fusion 2707.1.23+: pins on **no net at all** are now exported as `analysis.unconnected_pins[]` with the designer's no-connect marks, which `floating_inputs` could never see. The FB false positive below is unchanged.) Schematic export's `analysis.floating_inputs` flags `U2 pin FB` even though FB is a closed feedback divider (R3/R4) with C-to-GND. The check appears to be "pin direction = IN and net has no driver."
 -   **Fix in the analyzer (ULP):** suppress the floating-input flag when ANY of these are true:
     -   Net contains ≥2 passive components forming a divider to GND/VOUT.
     -   Pin name matches `FB`, `COMP`, `VFB`, `FBP`, `FBN`.
@@ -261,7 +261,7 @@ Friction points observed during a real review run (Comet board, May 2026). Each 
 
 ### 7.5 Layer stackup is ambiguous in board export
 
--   `[ ]` Board export reports `"layer_count": 3` while `layers_used` lists Top, GND (#2), POWER (#303), Bottom (#304). Polygons exist on layers 1 and 2 only. A reviewer cannot tell whether GND is a dedicated inner plane or just a top-side pour, which changes return-path and hot-loop verdicts on every SMPS.
+-   `[ ]` (Still open on Fusion 2707.1.23: no API reads layer thickness or material. The EAGLE-format `.brd` export contains the `<designrules>` block with `layerSetup`, `mtCopper` and `mtIsolate`; parsing it is not built. Which nets have pours on which layer is in `board.polygons`.) Board export reports `"layer_count": 3` while `layers_used` lists Top, GND (#2), POWER (#303), Bottom (#304). Polygons exist on layers 1 and 2 only. A reviewer cannot tell whether GND is a dedicated inner plane or just a top-side pour, which changes return-path and hot-loop verdicts on every SMPS.
 -   **Fix:** add a `stackup` block to the board export — an ordered list of physical layers with `{name, role: "signal"|"plane", net (if plane), thickness_mm, copper_oz}`. Drop the implicit `layer_count` field or align it with the stackup.
 -   **Acceptance:** the analyzer can deterministically answer "does signal X route over a continuous reference plane" from the JSON alone.
 

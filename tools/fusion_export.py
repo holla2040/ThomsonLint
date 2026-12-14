@@ -11,7 +11,7 @@ post-``RUN`` dialog latch never arms: the whole capture is zero-Escape.
 
 Verbs (run with the wanted editor's design open; the tool switches tabs):
 
-    python tools/fusion_export.py sch      # -sch.json
+    python tools/fusion_export.py sch      # -sch.json (+ -erc.json)
     python tools/fusion_export.py brd      # -brd.json + -stack.json (+ -drc.json)
     python tools/fusion_export.py images   # schematic + board PNG passes
     python tools/fusion_export.py all      # everything
@@ -25,16 +25,23 @@ see the feasibility doc):
 - Copper-layer detection uses the stackup ULP's wider test (1-16, 257-304,
   63/64, name fallback) everywhere, so Fusion inner layers like 303 "POWER"
   are counted and their pours exported (the board ULP missed them).
-- ``nets[].class.clearance_mm`` is ``null`` — the MCP surface has no
-  NetClass clearance (feasibility doc gap 1).
+- ``nets[].class.clearance_mm`` is the net class's own clearance on Fusion
+  2707.1.23+ and ``null`` before (the row had no clearance; gap 1).
 - ``project.variant`` is ``"''"`` (what Fusion's ``variant()`` returns) when
-  the design defines no variants, else ``null`` — the *active* variant is
-  not readable over MCP (gap 5).
+  no variant is active, the active variant's name on 2707.1.23+, and ``null``
+  on older builds whose design defines variants (gap 5).
 
-New in this path (no ULP equivalent): ``brd`` also writes
-``-thomson-export-drc.json`` — Fusion's own DRC results from
-``electronics.Error`` (Fusion Insider 2707.0.73, preview API). It reflects the
-last DRC run in Fusion; on builds without the entity it is skipped.
+New in this path (no ULP equivalent):
+
+- ``brd`` also writes ``-thomson-export-drc.json`` — Fusion's own DRC results
+  from ``electronics.Error`` (Fusion Insider 2707.0.73+, preview API), with
+  ``results_current`` saying whether a full DRC ran since the last edit
+  (2707.1.23+). On builds without the entity it is skipped.
+- Fusion 2707.1.23 fields (export version 1.1, all additive): pin maps,
+  unconnected pins, the active variant, airwires with their end pads, via
+  spans, arc-true trace lengths. Row fields where they exist; the rest from
+  the read-only supplement script in ``fusion_scripts.py``. Each export's
+  ``supplement`` block says what was available.
 """
 
 from __future__ import annotations
@@ -50,8 +57,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fusion_bridge import DEFAULT_SHARE, BridgeError, FusionBridge, to_fusion_path
 from run_history import _repo_rel, clear_generated, now_export_date, snapshot_run
+import fusion_scripts
 
-VERSION = "1.0"
+# 1.1: Fusion 2707.1.23 additions (all additive): net-class clearance, the
+# active variant, pin maps, unconnected pins, airwires with their end pads,
+# via spans, element populate/locked, DRC currency. See README "Export fields".
+VERSION = "1.1"
 
 # ---------------------------------------------------------------------------
 # Classification helpers — faithful ports of the ULP logic (bug-compatible
@@ -350,6 +361,9 @@ LENGTH_KEYS = frozenset({
     "x", "y", "x1", "y1", "x2", "y2", "xc", "yc",
     "width", "radius", "drill", "diameter", "isolate",
     "dx", "dy", "length", "spacing", "thermal_width",
+    # 2707.1.23 row fields
+    "clearance", "total_length", "slot_length",
+    "start_point_x", "start_point_y", "end_point_x", "end_point_y",
 })
 
 
@@ -503,6 +517,186 @@ def rows_to_mm(rows: list[dict], unit: str | None) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Supplement merge (pure functions: script output + export doc -> export doc)
+# ---------------------------------------------------------------------------
+
+def _file_stem(path: str) -> str:
+    """'C:/…/my.design sch.sch' and 'my.design sch' both give 'my.design sch'.
+
+    Only a known electronics extension is stripped: Fusion reports a drawing
+    sometimes as its temp-file path and sometimes as the bare document name,
+    and a design name may itself contain a dot.
+    """
+    stem = (path or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    for ext in (".sch", ".brd", ".fsch", ".fbrd"):
+        if stem.lower().endswith(ext) and len(stem) > len(ext):
+            return stem[: -len(ext)].strip()
+    return stem
+
+
+def _supplement_block(supp: dict, section: str, row_name: str) -> tuple[dict, dict | None]:
+    """The export's ``supplement`` block and the script's section, if usable.
+
+    The section is refused when the script read a different file than the row
+    reads did (the wrong-design trap): better no supplement than another
+    design's pins.
+    """
+    block: dict = {"available": False, "source": "fusion_scripts.SUPPLEMENT_SCRIPT"}
+    if supp.get("fusion_build"):
+        block["fusion_build"] = supp["fusion_build"]
+    if not supp.get("available"):
+        block["reason"] = supp.get("reason", "unknown")
+        return block, None
+    sec = supp.get(section)
+    if not isinstance(sec, dict):
+        block["reason"] = (supp.get(f"linked_{section}_error")
+                           or f"no {section} reachable from the active document "
+                              f"({supp.get('active_document')!r}); is its tab open?")
+        return block, None
+    want, got = _file_stem(row_name), _file_stem(str(sec.get("name", "")))
+    if want and got and want.lower() != got.lower():
+        block["reason"] = (f"the script read {got!r} but the row reads came from "
+                           f"{want!r}; supplement discarded")
+        return block, None
+    block.update(available=True, missing=supp.get("missing", []),
+                 errors=supp.get("errors", []))
+    return block, sec
+
+
+def apply_schematic_supplement(doc: dict, supp: dict, row_name: str = "") -> dict:
+    """Merge the supplement's schematic section into a ``-sch.json`` document.
+
+    Adds ``components[].pin_map`` (pin name -> pad numbers, the link to the
+    board export's pad names), ``components[].variants``,
+    ``analysis.unconnected_pins`` (pins on no net at all, which never appear
+    in ``nets[].pins``; ``marked_intentional`` is the designer's no-connect
+    mark) and fills ``clearance_mm`` where the rows could not. Always writes
+    a ``supplement`` block saying what was available.
+    """
+    block, sec = _supplement_block(supp, "schematic", row_name)
+    doc["supplement"] = block
+    if sec is None:
+        return doc
+    block["erc_checked"] = sec.get("checked")
+    block["erc_error_count"] = sec.get("error_count")
+    comp = {c["ref"]: c for c in doc.get("components", [])}
+
+    clearance = {c.get("name"): c.get("clearance_mm") for c in sec.get("classes", [])}
+    for net in doc.get("nets", []):
+        cls = net.get("class", {})
+        if cls.get("clearance_mm") is None and clearance.get(cls.get("name")) is not None:
+            cls["clearance_mm"] = r4(clearance[cls.get("name")])
+
+    for ref, rows in (sec.get("part_variants") or {}).items():
+        if ref in comp:
+            comp[ref]["variants"] = rows
+
+    cols = sec.get("pin_columns") or []
+    pins = [dict(zip(cols, row)) for row in sec.get("pins", [])]
+    by_gate: dict[str, dict[str, dict[str, list]]] = {}
+    unconnected = []
+    for pin in pins:
+        ref, name, pads = pin.get("part", ""), pin.get("pin", ""), list(pin.get("pads") or [])
+        c = comp.get(ref) if not pin.get("module") else None
+        if c is not None:
+            by_gate.setdefault(ref, {}).setdefault(pin.get("gate") or "", {})[name] = pads
+        # A pin with no pads is a supply symbol or an unmapped pin: nothing on
+        # the board can be open because of it.
+        if pin.get("net") is None and pads:
+            entry = {"part": ref, "pin": name, "pads": pads,
+                     "direction": PIN_DIRECTION.get(pin.get("direction"), "UNK"),
+                     "marked_intentional": bool(pin.get("unconnect_marked")),
+                     "sheet": pin.get("sheet")}
+            if pin.get("module"):
+                entry["module"] = pin["module"]
+            if c is not None and not c.get("populate", True):
+                entry["part_populated"] = False
+            unconnected.append(entry)
+    for ref, gates in by_gate.items():
+        merged: dict[str, list] = {}
+        clash = False
+        for gate_pins in gates.values():
+            for name, pads in gate_pins.items():
+                clash = clash or name in merged
+                merged.setdefault(name, [])
+                merged[name] += [p for p in pads if p not in merged[name]]
+        comp[ref]["pin_map"] = merged
+        if clash:
+            # The same pin name in two gates (e.g. a dual op-amp's "OUT"):
+            # pin_map merges their pads, this keeps them apart.
+            comp[ref]["pin_map_by_gate"] = gates
+    doc.setdefault("analysis", {})["unconnected_pins"] = unconnected
+    block["pins"] = len(pins)
+    block["unconnected_pins"] = len(unconnected)
+    block["unconnect_marks"] = sec.get("unconnect_mark_count")
+    return doc
+
+
+def apply_board_supplement(doc: dict, supp: dict, row_name: str = "") -> dict:
+    """Merge the supplement's board section into a ``-brd.json`` document.
+
+    Adds ``analysis.airwires`` — every unrouted connection with its signal,
+    both end pads (null when an end is on a via, trace or pour) and length —
+    fills ``signals[].airwire_count`` / ``components[].populate`` where the
+    rows could not, and names each pad's schematic pin (``pads[].pin``,
+    ``decoupling_proximity[].ic_pin_name``).
+    """
+    block, sec = _supplement_block(supp, "board", row_name)
+    doc["supplement"] = block
+    if sec is None:
+        return doc
+    block["drc_checked"] = sec.get("checked")
+
+    def end(c):
+        return {"ref": c.get("ref", ""), "pad": c.get("pad", "")} if c else None
+
+    airwires = [{"signal": a.get("signal", ""), "from": end(a.get("from")),
+                 "to": end(a.get("to")), "length_mm": r4(a.get("length_mm") or 0.0),
+                 "x1_mm": a.get("x1_mm"), "y1_mm": a.get("y1_mm"),
+                 "x2_mm": a.get("x2_mm"), "y2_mm": a.get("y2_mm")}
+                for a in sec.get("airwires", [])]
+    doc.setdefault("analysis", {})["airwires"] = airwires
+    block["airwires"] = len(airwires)
+    sig = sec.get("signals") or {}
+    for s in doc.get("signals", []):
+        extra = sig.get(s.get("name"), {})
+        if "airwire_count" not in s and extra.get("airwire_count") is not None:
+            s["airwire_count"] = extra["airwire_count"]
+    els = sec.get("elements") or {}
+    for c in doc.get("components", []):
+        state = els.get(c.get("ref"))
+        if state and "populate" not in c:
+            c["populate"], c["locked"] = bool(state[0]), bool(state[1])
+
+    # Schematic pin names on the board's pads. The script read the linked
+    # schematic in the same pass, so "is C5 near U1's VCAP pad" needs only
+    # this file: pads[].pin, and ic_pin_name on the decoupling entries.
+    ssec = supp.get("schematic") or {}
+    cols = ssec.get("pin_columns") or []
+    pin_of: dict[tuple[str, str], str] = {}
+    for row in ssec.get("pins", []):
+        pin = dict(zip(cols, row))
+        if pin.get("module"):
+            continue
+        for pad in pin.get("pads") or []:
+            pin_of[(pin.get("part", ""), str(pad))] = pin.get("pin", "")
+    if pin_of:
+        named = 0
+        for c in doc.get("components", []):
+            for pad in c.get("pads", []):
+                name = pin_of.get((c.get("ref", ""), str(pad.get("name", ""))))
+                if name is not None:
+                    pad["pin"] = name
+                    named += 1
+        for d in doc.get("analysis", {}).get("decoupling_proximity", []):
+            name = pin_of.get((d.get("ic_ref", ""), str(d.get("ic_pin", ""))))
+            if name is not None:
+                d["ic_pin_name"] = name
+        block["pads_with_pin_names"] = named
+    return doc
+
+
+# ---------------------------------------------------------------------------
 # Capture
 # ---------------------------------------------------------------------------
 
@@ -620,9 +814,14 @@ LATCH_HINT = (
 
 
 class Exporter:
-    def __init__(self, bridge: FusionBridge):
+    def __init__(self, bridge: FusionBridge, share: str | None = None,
+                 use_supplement: bool = True):
         self.bridge = bridge
         self._has_board: bool | None = None
+        self.share = share
+        self.use_supplement = use_supplement
+        self.attribute_entity: str | None = None
+        self._supp: dict | None = None
 
     # -- plumbing ----------------------------------------------------------
 
@@ -752,6 +951,40 @@ class Exporter:
         self.attribute_entity = None
         return []
 
+    def _read_optional(self, entity: str) -> list[dict] | None:
+        """Rows of an entity that older builds may not have; None if refused."""
+        try:
+            return self._read(entity)
+        except (BridgeError, ValueError, KeyError, TypeError):
+            return None
+
+    def supplement(self, need: str | None = None) -> dict:
+        """The read-only supplement (``fusion_scripts.SUPPLEMENT_SCRIPT``).
+
+        One script reads both editors from whichever tab is active. It is
+        cached for the run and fetched again only if ``need`` ("schematic" /
+        "board") is missing — e.g. the board tab was closed the first time.
+        If the execute channel refuses (latch) or the build lacks the API the
+        result is ``{"available": False, "reason": ...}`` and the capture
+        carries on with what the row reads give.
+        """
+        if not self.use_supplement:
+            return {"available": False, "reason": "disabled (--no-supplement)"}
+        if self._supp is not None and (need is None or need in self._supp
+                                       or not self._supp.get("available")):
+            return self._supp
+        path = None
+        if self.share:
+            try:
+                d = Path(self.share).expanduser() / "exports"
+                d.mkdir(parents=True, exist_ok=True)
+                path = to_fusion_path(str(d / "thomsonlint-supplement.json")).replace("\\", "/")
+            except (OSError, BridgeError):
+                path = None
+        self._supp = fusion_scripts.run_script(
+            self.bridge, fusion_scripts.supplement_script(path), fusion_scripts.MARK_SUPP)
+        return self._supp
+
     def ensure_schematic(self) -> None:
         if self._read("electronics.Sheet", {"pagination": {"limit": 1, "offset": 0}}):
             return
@@ -835,7 +1068,21 @@ class Exporter:
         except (BridgeError, ValueError, KeyError):
             notes = None    # a build without the entity: no notes, not an empty list
 
+        variant_rows = self._read_optional("electronics.Variant") if variantdefs else []
+
         attrs = self._read_part_attributes(parts)
+
+        # -- assembly variants (2707.1.23: VariantDef.active, Variant rows) --
+        # A part is left out of the active variant when it has a Variant row
+        # for that variant with populate false.
+        variants_known = all("active" in v for v in variantdefs)
+        active_def = next((v for v in variantdefs if v.get("active")), None)
+        unpopulated_in_variant: set[int] = set()
+        if active_def and variant_rows:
+            for v in variant_rows:
+                if (v.get("variant_def_object_id") == active_def["object_id"]
+                        and v.get("populate") is False):
+                    unpopulated_in_variant.add(v.get("part_object_id"))
         attrs_by_part: dict[int, dict[str, str]] = {}
         for a in attrs:
             pid = a.get("part_object_id", 0)
@@ -852,9 +1099,14 @@ class Exporter:
             pkg = packages.get(dev.get("package_object_id", 0), {})
             p_attrs = attrs_by_part.get(p["object_id"], {})
             value = p.get("value", "")
-            skip = value.startswith("FID") or value.startswith("DNP")
+            why = []
+            if value.startswith("FID") or value.startswith("DNP"):
+                why.append("value prefix")
             if p_attrs.get("DNI") == "1" or p_attrs.get("DNP") == "1":
-                skip = True
+                why.append("DNI/DNP attribute")
+            if p["object_id"] in unpopulated_in_variant:
+                why.append(f"variant {active_def['name']}")
+            skip = bool(why)
             headline = dev.get("headline", "")
             components.append({
                 "ref": p["name"],
@@ -866,6 +1118,8 @@ class Exporter:
                 "type": classify_component(p["name"], headline),
                 "attributes": p_attrs,
             })
+            if why:
+                components[-1]["not_populated_because"] = why
 
         # -- nets + analysis --
         # EAGLE's N.pinrefs omits supply-symbol stamps (GND1, +3V2, ...);
@@ -912,7 +1166,11 @@ class Exporter:
                 "class": {
                     "name": cls.get("name", ""),
                     "width_mm": r4(cls.get("width", 0)),
-                    "clearance_mm": None,  # not exposed over MCP (gap 1)
+                    # NetClass.clearance: a row field since 2707.1.23;
+                    # null on builds without it (feasibility gap 1).
+                    "clearance_mm": (r4(cls["clearance"])
+                                     if isinstance(cls.get("clearance"), (int, float))
+                                     else None),
                 },
                 "is_power": pwr,
                 "is_ground": gnd,
@@ -936,15 +1194,21 @@ class Exporter:
             if has_input and not has_driver and not has_power and not pwr and not gnd:
                 floating.extend({"part": pn, "pin": pin} for pn, pin in input_pins)
 
-        return {
+        doc = {
             "thomsonlint_version": VERSION,
             "export_date": self._now(),
             "mode": "schematic",
             "project": {
                 "name": sch_rows[0].get("name", ""),
                 # variant(): Fusion returns literally "''" with no variants
-                # defined; the *active* variant is unreadable over MCP (gap 5).
-                "variant": "''" if not variantdefs else None,
+                # defined (kept for parity). With variants: the active one's
+                # name (VariantDef.active, 2707.1.23), "''" when the default
+                # assembly is active, null on builds that cannot say (gap 5).
+                "variant": (active_def["name"] if active_def else
+                            "''" if (not variantdefs or variants_known) else None),
+                "variants": [{"name": v.get("name", ""),
+                              "active": v.get("active") if "active" in v else None}
+                             for v in variantdefs],
                 "sheets": len(sheets),
             },
             "components": components,
@@ -959,6 +1223,8 @@ class Exporter:
                 "single_pin_nets": single_pin,
             },
         }
+        return apply_schematic_supplement(doc, self.supplement("schematic"),
+                                          sch_rows[0].get("name", ""))
 
     # -- board -------------------------------------------------------------
 
@@ -1074,6 +1340,12 @@ class Exporter:
                 "side": "bottom" if el.get("mirror") else "top",
                 "pads": pads_out,
             })
+            # Element.populate follows the active assembly variant; locked
+            # parts refuse moves (row fields since 2707.1.23).
+            if "populate" in el:
+                components[-1]["populate"] = bool(el["populate"])
+            if "locked" in el:
+                components[-1]["locked"] = bool(el["locked"])
         if rotate_first:
             print(f"note: pads of {len(rotate_first)} bottom-side part(s) "
                   f"({', '.join(rotate_first[:8])}{', ...' if len(rotate_first) > 8 else ''}) "
@@ -1242,6 +1514,15 @@ class Exporter:
                 "via_count": via_count_by_signal.get(s["object_id"], 0),
                 "segment_count": seg_count,
             }
+            # 2707.1.23 row fields. trace_length_mm above already follows arcs
+            # (Wire.length) with the on-pad share removed (#36); the vias are
+            # in board.vias[] (#37). fusion_total_length_mm is
+            # Signal.totalLength: every wire of the signal plus the board
+            # thickness per via.
+            if isinstance(s.get("total_length"), (int, float)):
+                entry["fusion_total_length_mm"] = r4(s["total_length"])
+            if "air_wire_count" in s:
+                entry["airwire_count"] = s["air_wire_count"]
             if needs_trace_detail(name):
                 entry["trace_segments"] = segs
             signals_out.append(entry)
@@ -1340,6 +1621,7 @@ class Exporter:
                                  "Copper weight can be given in copper.json in "
                                  "the export folder; see copper_weight_source."),
         }
+        apply_board_supplement(brd, self.supplement("board"), board.get("name", ""))
         return brd, stack
 
     def gather_drc(self) -> dict | None:
@@ -1355,6 +1637,9 @@ class Exporter:
             rows = self._read("electronics.Error")
         except (BridgeError, ValueError, KeyError):
             return None
+        return self._drc_doc(rows)
+
+    def _drc_doc(self, rows: list[dict], ran_at_capture: bool = False) -> dict:
         errors = [{
             "code": r.get("code"),
             "description": r.get("description", ""),
@@ -1365,15 +1650,119 @@ class Exporter:
             "y_mm": r4(r.get("y", 0.0)),
             "signature": r.get("signature", ""),
         } for r in rows]
+        # Board.checked (row field since 2707.1.23): false when the board is
+        # opened and after any edit, true only right after a DRC run. Airwires
+        # and most copper errors are live either way; the checks live DRC
+        # skips (e.g. wire stubs) are only present when this is true.
+        board = self._read("electronics.Board")
+        checked = board[0].get("checked") if board and "checked" in board[0] else None
         return {
             "version": VERSION,
             "export_date": self._now(),
             "generated": self._now(),   # pre-#25 name of export_date; kept for old readers
-            "source": "fusion electronics.Error (last DRC run in Fusion)",
+            "source": ("fusion electronics.Error (DRC run by this capture)"
+                       if ran_at_capture else
+                       "fusion electronics.Error (last DRC run in Fusion)"),
+            "ran_at_capture": ran_at_capture,
+            "results_current": checked,
+            "error_count": len(errors),
+            "active_count": sum(e["state"] == "active" for e in errors),
+            "airwire_count": sum(e["type"] == "airwire" for e in errors),
+            "errors": errors,
+        }
+
+    def run_drc(self) -> dict:
+        """Run a full DRC in Fusion (opt-in, ``--run-drc``); returns what happened.
+
+        ``Board.runDrc()`` with **no rules file** — a rules file would replace
+        the board's own rules. Measured on 2707.1.23 (probe, eight runs, up to
+        246 parts): 0.02-0.24 s, no dialog, ``isModified`` stays false,
+        approved errors stay approved, pours are not refilled. The result
+        records ``modified_by_drc`` so a build that behaves differently shows.
+        """
+        return fusion_scripts.run_script(
+            self.bridge, fusion_scripts.run_drc_script(), fusion_scripts.MARK_DRC)
+
+    def gather_drc_fresh(self) -> dict | None:
+        """``--run-drc``: run the DRC, then export the results it left.
+
+        If the run is refused (latch, older build) the export falls back to
+        the existing results and says so in ``drc_run``.
+        """
+        run = self.run_drc()
+        ran = bool(run.get("available") and run.get("ran"))
+        self.ensure_board()
+        try:
+            rows = self._read("electronics.Error")
+        except (BridgeError, ValueError, KeyError):
+            return None
+        doc = self._drc_doc(rows, ran_at_capture=ran)
+        info = {"ran": ran}
+        for key in ("reason", "seconds", "checked_before", "checked_after",
+                    "error_count_before", "modified_by_drc", "pours",
+                    "pours_unfilled", "fusion_build"):
+            if key in run:
+                info[key] = run[key]
+        if run.get("modified_by_drc"):
+            print("warning: running DRC marked these documents modified: "
+                  + ", ".join(run["modified_by_drc"]), file=sys.stderr)
+        if not ran:
+            print(f"warning: --run-drc did not run ({info.get('reason', 'unknown')}); "
+                  "exporting Fusion's existing DRC results", file=sys.stderr)
+        doc["drc_run"] = info
+        return doc
+
+    def gather_erc(self, run: bool = False) -> dict | None:
+        """Fusion's ERC results for the schematic, or None if unavailable.
+
+        Reads ``Schematic.errors`` through a script (works from any tab of the
+        design). ``run=True`` (``--run-erc``) first dispatches ``ERC;`` through
+        ``executeCommands`` — there is no ``runErc()`` in the API. Without it
+        the list is whatever the last ERC in Fusion left; ``results_current``
+        (``Schematic.checked``) says whether that is still current.
+        """
+        res = fusion_scripts.run_script(
+            self.bridge, fusion_scripts.erc_script(run), fusion_scripts.MARK_ERC)
+        if not res.get("available") or "errors" not in res:
+            if run:
+                print(f"warning: --run-erc did not run "
+                      f"({res.get('reason', 'unknown')})", file=sys.stderr)
+            return None
+        if res.get("modified_by_erc"):
+            print("warning: running ERC marked these documents modified: "
+                  + ", ".join(res["modified_by_erc"]), file=sys.stderr)
+        errors = [{
+            "code": e.get("code"),
+            "description": e.get("description", ""),
+            "type": drc_type_name({"description": e.get("description", ""),
+                                   "type": e.get("type")}),
+            "state": DRC_STATE.get(e.get("state"), e.get("state")),
+            "sheet": e.get("sheet"),
+            "x_mm": r4(e.get("x_mm") or 0.0),
+            "y_mm": r4(e.get("y_mm") or 0.0),
+            # The message parameters (part, pin, net ... in an order that
+            # depends on the error code). DRC errors have none.
+            "details": [x for x in (e.get("s") or []) if x],
+            "signature": e.get("signature", ""),
+        } for e in res["errors"]]
+        doc = {
+            "version": VERSION,
+            "export_date": self._now(),
+            "generated": self._now(),   # pre-#25 name of export_date; kept for old readers
+            "source": ("fusion Schematic.errors (ERC run by this capture)"
+                       if res.get("ran") else
+                       "fusion Schematic.errors (last ERC run in Fusion)"),
+            "ran_at_capture": bool(res.get("ran")),
+            "results_current": res.get("checked_after"),
             "error_count": len(errors),
             "active_count": sum(e["state"] == "active" for e in errors),
             "errors": errors,
         }
+        if run:
+            doc["erc_run"] = {k: res[k] for k in ("ran", "reason", "seconds",
+                                                  "checked_before", "modified_by_erc",
+                                                  "command_status") if k in res}
+        return doc
 
     # -- images ------------------------------------------------------------
 
@@ -1556,9 +1945,7 @@ def check_read_source(info: dict, row_name: str) -> None:
     """
     if not info.get("available") or not info.get("name") or not row_name:
         return
-    stem = row_name.replace("\\", "/").rsplit("/", 1)[-1]
-    if "." in stem[1:]:
-        stem = stem.rsplit(".", 1)[0]
+    stem = _file_stem(row_name)
     info["read_source"] = stem
     info["read_source_matches"] = stem.strip().lower() == info["name"].strip().lower()
     if not info["read_source_matches"]:
@@ -1569,15 +1956,30 @@ def check_read_source(info: dict, row_name: str) -> None:
               file=sys.stderr)
 
 
+def _note_build(info: dict, doc: dict) -> None:
+    """Record the Fusion build in the document block (preview API: fields
+    come and go between builds, so every export says which one wrote it)."""
+    build = doc.get("supplement", {}).get("fusion_build")
+    if build:
+        info["fusion_build"] = build
+
+
 def cmd_sch(exp: Exporter, args) -> None:
     exp.ensure_schematic()
     out = _out_dir(exp, args, board_side=False)
     info = exp.document_info()
     check_read_source(info, (exp._read("electronics.Schematic") or [{}])[0].get("name", ""))
+    # ERC first, so the supplement's erc_checked describes this capture's run
+    # (read afterwards, it said "not checked" beside an ERC export that had
+    # just run: live 2026-12-02).
+    erc = exp.gather_erc(run=getattr(args, "run_erc", False)) if exp.use_supplement else None
     doc = exp.gather_schematic()
+    _note_build(info, doc)
     doc["project"]["document"] = info
     name = _design_name(exp, board_side=False)
     _record(args, out / f"{name}-thomson-export-sch.json", doc, info)
+    if erc is not None:
+        _write_json(erc, out / f"{name}-thomson-export-erc.json")
 
 
 COPPER_FILE = "copper.json"
@@ -1704,13 +2106,16 @@ def cmd_brd(exp: Exporter, args) -> None:
     out = _out_dir(exp, args, board_side=True)
     info = exp.document_info()
     check_read_source(info, (exp._read("electronics.Board") or [{}])[0].get("name", ""))
+    # DRC first, for the same reason as ERC in cmd_sch: Board.checked turns
+    # true only after the run, and the supplement reads it.
+    drc = exp.gather_drc_fresh() if getattr(args, "run_drc", False) else exp.gather_drc()
     brd, stack = exp.gather_board()
     apply_copper_weights(stack, out)
+    _note_build(info, brd)
     brd["document"] = info
     name = _design_name(exp, board_side=True)
     _record(args, out / f"{name}-thomson-export-brd.json", brd, info)
     _write_json(stack, out / f"{name}-thomson-export-stack.json")
-    drc = exp.gather_drc()
     if drc is not None:
         _write_json(drc, out / f"{name}-thomson-export-drc.json")
 
@@ -1816,6 +2221,17 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-board", action="store_true",
                    help="'all' verb: schematic only, for a schematic review "
                         "(the previous board files are archived and cleared)")
+    p.add_argument("--run-drc", action="store_true",
+                   help="run a full DRC in Fusion (Board.runDrc(), never with a "
+                        "rules file) before exporting its results; without "
+                        "this the DRC export is whatever Fusion already has")
+    p.add_argument("--run-erc", action="store_true",
+                   help="run ERC in Fusion (the ERC; command) before exporting "
+                        "its results")
+    p.add_argument("--no-supplement", action="store_true",
+                   help="row reads only: skip the read-only in-Fusion script "
+                        "that adds pin maps, unconnected pins and airwire "
+                        "end pads (Fusion 2707.1.23+)")
     p.add_argument("verb", choices=["sch", "brd", "images", "all"])
     args = p.parse_args(argv)
     args.exports_root = str(repo / "exports")
@@ -1829,7 +2245,8 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
 def run(args: argparse.Namespace) -> int:
     """Run a capture from ``build_args``. On success ``args._resolved_out`` is
     the export folder it wrote (``run_review.py`` reviews that folder)."""
-    exp = Exporter(FusionBridge(host=args.fusion_host))
+    exp = Exporter(FusionBridge(host=args.fusion_host), share=args.share,
+                   use_supplement=not args.no_supplement)
     try:
         exp.leave_design_document()
         {"sch": cmd_sch, "brd": cmd_brd, "images": cmd_images,

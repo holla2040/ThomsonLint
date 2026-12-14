@@ -71,17 +71,17 @@ The guaranteed post-`RUN` latch disappears with the `RUN`s themselves, and
 | ULP output | MCP source | Status |
 |---|---|---|
 | `project.name` | `electronics.Schematic.name` (temp path; strip like `FusionBridge.design_name()`) | verified |
-| `project.variant` | `electronics.Variant` / `electronics.VariantDef` — but the *active* variant is not identifiable (gap 5) | partial |
+| `project.variant` | `electronics.VariantDef.active` (2707.1.23); before that the *active* variant is not identifiable (gap 5) | verified on 2707.1.23 (probe); `null` on older builds with variants |
 | `project.sheets` | `electronics.Sheet` row count | verified |
 | `components[].ref`, `.value` | `electronics.Part.name`, `.value` | verified |
 | `components[].package` | `Part.device_object_id` → `Device.package_object_id` → `Package.name` | verified |
 | `components[].device` | `Part.deviceset_object_id` → `DeviceSet.name` (+ `Device.name` variant suffix) | verified |
 | `components[].description` | `DeviceSet.headline` / `Device.headline` | verified |
-| `components[].populate` | **gap** — `Part` has no `populate`; board-side `Element.populate` has it, and the DNP/DNI/`value` heuristics come from `electronics.Attribute` | workaround |
+| `components[].populate` | value-prefix and DNI/DNP-attribute heuristics, plus (2707.1.23) `electronics.Variant` rows of the active `VariantDef`; `not_populated_because` says which. Board side: `Element.populate` | heuristics + variant |
 | `components[].type` | derived (`ClassifyComponent` port) | client-side |
-| `components[].attributes` | `electronics.Attribute` (parent object ids) | entity exists; design had none |
+| `components[].attributes` | `electronics.PartAttribute` on 2707.1.23 (`electronics.Attribute` was removed there; it is still the fallback for older builds) | verified on comet and `temp` |
 | `nets[].name` | `electronics.Net.name` | verified |
-| `nets[].class` | `Net.net_class_number` → `electronics.NetClass` (`name`, `width`, `drill`) | **`clearance` missing** — see gaps |
+| `nets[].class` | `Net.net_class_number` → `electronics.NetClass` (`name`, `width`, `drill`, and `clearance` since 2707.1.23) | verified; `clearance_mm` is `null` on older builds |
 | `nets[].pins[]` (part/pin/direction) | `electronics.PinRef` → `Part.name` + `Pin.name`/`Pin.direction`; `Pin.net` is a direct shortcut | verified |
 | pin direction strings | `Pin.direction` enum, documented in the schema resource: 0=nc 1=in 2=out 3=io 4=oc 5=pwr 6=pas 7=hiz 8=sup | verified |
 | `analysis.*` (power/ground/clock/diff classification, voltage guess, floating inputs, single-pin nets) | pure name/direction heuristics — port the ULP logic to Python over the raw rows | client-side |
@@ -136,6 +136,11 @@ must cite it when present.
 > read `type: 4`. The exporter now names a row "airwire" from its description
 > (`drc_type_name` in `tools/fusion_export.py`) and uses the schema's enum
 > only for other rows.
+
+> **Status on Fusion Insider 2707.1.23 (2026-12-01).** Gaps 1, 2 and 5 are
+> closed by new row fields, gap 6 has a second route, gap 7 is explained, and
+> `electronics.Attribute` is gone. See "Fusion 2707.1.23" at the end of this
+> file. The numbered text below describes the earlier builds.
 
 1. **`NetClass.clearance` is not exposed** (only `name`, `number`, `width`,
    `drill`). The ULP exports `clearance_mm` per net class. Losing it means the
@@ -302,3 +307,91 @@ choreography for 1-sheet designs), keep the ULPs in `tools/` for the
 manual-EAGLE-prompt fallback, and note the intentional deltas above
 (outline-based area, layer-303 coverage, `clearance_mm` null) wherever the
 old outputs are described.
+
+## Fusion 2707.1.23 (2026-12-01)
+
+Measured facts are in `api-probe-2707.1.23.md` (the shared probe pass, kept
+outside this repo) and in the ThomsonLint run report `NOV2026-REPORT.md`.
+What they change here:
+
+### Breakage found and fixed
+
+- **`electronics.Attribute` no longer exists.** The read is refused with
+  `{"error": "Validation failed … entity_type …"}` and no `items`. The bridge
+  used to read that as zero rows, so a capture succeeded with every part's
+  attributes missing (no LCSC / MPN, and DNP / DNI attributes ignored, so
+  unfitted parts were exported as populated). `FusionBridge.read` now raises
+  on a refused read and the exporter reads `electronics.PartAttribute`,
+  falling back to the old name. `PlacedAttribute` has the old columns but
+  returns no rows; it is not the replacement.
+- **DRC type numbers** are the documented `ErrorTypes` enum plus one, in both
+  `Error.errorType` and the row field `type`: 1 warning, 2 failure, 4 airwire
+  (3 = consistency is inferred). `DRC_TYPE` now uses the measured numbers.
+  Exports written before this change named warnings "failure" and errors
+  "consistency".
+- **Wrong-design reads.** With an Electronics Design (`.fprj`) tab active and
+  several designs open, the read tool returns another open design's
+  schematic, with no error. `leave_design_document()` already leaves that
+  tab; `check_read_source()` now also compares the active document with the
+  file the rows come from and records `read_source_matches`.
+
+### Gaps closed
+
+| Gap | Now | Source |
+|---|---|---|
+| 1 net-class clearance | `nets[].class.clearance_mm` | `NetClass.clearance` row field |
+| 2 schematic-side populate | `components[].populate` also follows the active variant | `Variant` rows of the active `VariantDef` |
+| 5 active variant | `project.variant`, `project.variants[]` | `VariantDef.active` row field |
+| 6 unconnected-pad attribution | unchanged (the transform is verified); `Element.package` / `ContactRef.center` would be a second route | — |
+| 7 DRC type enum | explained: live value = enum + 1 | probe section 4.4 |
+| `TODO.md` 7.3 pin name → pad number | `components[].pin_map` | `InstancePin.padNumbers` (supplement script) |
+| `TODO.md` 7.4 pins on no net | `analysis.unconnected_pins[]` with `marked_intentional` | `InstancePin.net`, `InstancePin.isUnconnectMarked` (supplement script) |
+| "was DRC run?" | `results_current`, `ran_at_capture` in the DRC export | `Board.checked` row field |
+| airwire identity | `analysis.airwires[]`, `signals[].airwire_count` | `Board.airWires` (supplement script), `Signal.air_wire_count` row field |
+| curved trace length | `signals[].trace_length_mm` (arc-true since #36) | `Wire.length` row field |
+| via layer span | `board.vias[]` (#37) | `Via.start_layer` / `end_layer` row fields |
+
+Still open: layer thickness and material (the EAGLE `.brd` export does contain
+the `<designrules>` block — not wired in), a board bounding box, `Layer.used`
+reliability, and filled-pour geometry.
+
+### Rows first, one script for the rest
+
+Every field above that exists as a row field is read as a row: rows are never
+blocked by the dialog latch and already go through `rows_to_mm()`. The
+remainder comes from one read-only script, `SUPPLEMENT_SCRIPT` in
+`tools/fusion_scripts.py` (the only module that contains `adsk.electron`
+calls). It reads the schematic **and** the board from whichever tab is active
+(`SchematicDocument.schematic` → `linkedBoard`, `BoardDocument.board` →
+`linkedSchematic`, or `EcadDesignDocument.ecadDesign`), converts internal
+units (320,000 per mm) to mm itself, lists members the build lacks, and prints
+one marked line. Measured on `temp` (52 parts, 126 pins, 33 elements): 0.05 s,
+identical output from the schematic, board and design tabs, no document
+modified. If the script cannot run (latch, older build, board tab closed) the
+export's `supplement` block says why and the affected fields are absent.
+
+`InstancePin`, `AirWire` and `UnconnectMark` also exist as row entities
+(`instance_pin.pad_numbers` is one string, an open pin's `net` is `""`). They
+are not used: the script's lists are the verified form. They are the obvious
+fallback if the script route ever has to go.
+
+### Units
+
+Object-model values are integers in internal units (320,000 per mm, 8,128 per
+mil); row values are in the grid unit named by `coordinate_unit`. The two
+never mix here: rows go through `rows_to_mm()` (which now also converts
+`clearance`, `total_length`, `thermal_width`, `slot_length`, `start_point_*`,
+`end_point_*`), the script converts with `Units.u2mm`. Known row oddities on
+this build, none of which the exporter reads: `smd.center` / `pad.center` are
+internal-unit strings, `grid.grid_distance` is divided by 320,000, straight
+wires report `xc` / `yc` / `radius` as `-6710.8864`, `pad.signal_object_id`
+is 0.
+
+### Layers
+
+Boards made by this build use **304** for bottom copper and 2, 3, … 303 for
+inner layers; layer 16 exists as `Route16` and is not in the stack. The
+exporter never assumed 16: `is_copper_layer()` accepts 1–16 and 257–304 and
+only layers that are `used` enter `copper_stack`. `Signal.totalLength`
+(`fusion_total_length_mm`) adds the board thickness (1.535 mm on the probe
+board) for every via; it does not include airwires or pours.
