@@ -391,3 +391,13 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_every_net_has_trace_segments():
+    print("Trace segments on every net (not only high-speed):")
+    brd = kx.build_board_json(_parse(KICAD9_PCB))
+    vcc = {s["name"]: s for s in brd["signals"]}["VCC"]
+    check(len(vcc.get("trace_segments", [])) == 2,
+          f"VCC (a plain power net) has both segments, got {vcc.get('trace_segments')}")
+    check(all(g["width_mm"] == 0.25 and g["layer"] for g in vcc.get("trace_segments", [])),
+          "each segment carries its width and layer")

@@ -252,3 +252,23 @@ def test_real_schematic_only_export(tmp_path):
     assert sch == path and brd is None
     info = gen_report.collect_design_info(str(tmp_path / "findings.json"), name)
     assert [d["role"] for d in info["documents"] if d["role"] != "Design"] == ["Schematic"]
+
+
+def test_every_net_exports_its_trace_segments():
+    """Per-segment width and layer for every net, not only clock and
+    high-speed ones: Codex's review had to read the motor rail's segment
+    widths from Fusion because the export lacked them."""
+    doc, _ = fx.Exporter(Replay("board")).gather_board()
+    for s in doc["signals"]:
+        segs = s["trace_segments"]
+        assert len(segs) == s["segment_count"]
+        assert all({"layer", "x1_mm", "y1_mm", "x2_mm", "y2_mm", "width_mm", "length_mm"} <= set(g) for g in segs)
+        if segs:
+            assert min(g["width_mm"] for g in segs) <= s["min_width_mm"] <= s["max_width_mm"]
+            assert max(g["width_mm"] for g in segs) == s["max_width_mm"]
+            # the on-pad share comes off the segment lengths to give the trace length
+            assert sum(g["length_mm"] - g.get("on_pad_mm", 0) for g in segs) == pytest.approx(
+                s["trace_length_mm"], abs=1e-3)
+    nine = next(s for s in doc["signals"] if s["name"] == "9V0")
+    widths = {g["width_mm"] for g in nine["trace_segments"]}
+    assert {0.254, 1.651} <= widths          # a 1.651 mm rail with 0.254 mm necks

@@ -351,16 +351,6 @@ def guess_diff_interface(name):
     return "unknown"
 
 
-def needs_trace_detail(name):
-    if is_clock_net(name): return True
-    if is_diff_pair_member(name) != 0: return True
-    upper = name.upper()
-    for pat in ('USB', 'ETH', 'HDMI', 'PCIE', 'SATA', 'MIPI', 'LVDS'):
-        if pat in upper:
-            return True
-    return False
-
-
 # KiCad pin electrical type string mapping
 PIN_DIR_MAP = {
     'input': 'IN', 'output': 'OUT', 'bidirectional': 'IO',
@@ -1380,7 +1370,8 @@ def compute_signal_stats(segments, vias, nets):
             'segment_count': len(segs),
         }
 
-        if needs_trace_detail(net_name) and segs:
+        # Every net's segments, as the Fusion capture writes them.
+        if segs:
             sig['trace_segments'] = [
                 {
                     'layer': s['layer'],

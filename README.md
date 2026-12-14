@@ -478,6 +478,7 @@ Answer these in the chat and Claude will proceed with the full review.
 | `analysis.airwires[]`, `signals[].airwire_count` | brd | each unrouted connection with both end pads and its length |
 | `signals[].fusion_total_length_mm` | brd | Fusion's own total (adds the board thickness per via); `trace_length_mm` is arc-true and via spans are in `board.vias[]` |
 | `components[].populate`, `locked` | brd | populate state and placement lock from the board side |
+| `signals[].trace_segments[]` | brd | every net's copper segments: layer, end points, `width_mm`, `length_mm`, `on_pad_mm` (was clock, diff-pair and high-speed nets only) |
 | `results_current`, `ran_at_capture`, `airwire_count` | drc | whether a full DRC ran since the last edit |
 | `supplement`, `document.fusion_build` | sch, brd | which Fusion build wrote the export and which optional data it could provide |
 | `*-thomson-export-erc.json` | new file | Fusion's ERC results for the schematic, with `results_current` |

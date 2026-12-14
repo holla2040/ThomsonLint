@@ -77,7 +77,6 @@ _POWER_TOKENS = (
     "+3V", "+5V", "+12V", "+24V", "3V3", "5V0", "1V8", "1V2", "2V5", "PWR",
 )
 _CLOCK_TOKENS = ("CLK", "XTAL", "SCK", "SCLK", "MCLK", "BCLK", "LRCK", "OSC")
-_HS_TOKENS = ("USB", "ETH", "HDMI", "PCIE", "SATA", "MIPI", "LVDS")
 
 PIN_DIRECTION = {0: "NC", 1: "IN", 2: "OUT", 3: "IO", 4: "OC",
                  5: "PWR", 6: "PAS", 7: "HIZ", 8: "SUP"}
@@ -232,13 +231,6 @@ def classify_component(ref: str, desc: str) -> str:
     if ref[:2] == "BT":
         return "battery"
     return "other"
-
-
-def needs_trace_detail(name: str) -> bool:
-    if is_clock_net(name) or diff_pair_member(name) != 0:
-        return True
-    upper = name.upper()
-    return any(t in upper for t in _HS_TOKENS)
 
 
 def is_copper_layer(num: int, name: str = "") -> bool:
@@ -1500,7 +1492,7 @@ class Exporter:
                 seg = {"layer": w["layer"],
                        "x1_mm": r4(w["x1"]), "y1_mm": r4(w["y1"]),
                        "x2_mm": r4(w["x2"]), "y2_mm": r4(w["y2"]),
-                       "width_mm": r4(width)}
+                       "width_mm": r4(width), "length_mm": r4(seg_len)}
                 if frac > 0:
                     seg["on_pad_mm"] = r4(seg_len * frac)
                 segs.append(seg)
@@ -1529,8 +1521,11 @@ class Exporter:
                 entry["fusion_total_length_mm"] = r4(s["total_length"])
             if "air_wire_count" in s:
                 entry["airwire_count"] = s["air_wire_count"]
-            if needs_trace_detail(name):
-                entry["trace_segments"] = segs
+            # Every net's copper segments (layer, ends, width, length): a
+            # review checking where a power trace narrows needs them, not
+            # only the min/max (clock, diff-pair and high-speed nets used to
+            # be the only ones exported, so reviews read Fusion live).
+            entry["trace_segments"] = segs
             signals_out.append(entry)
 
         # -- analysis --
