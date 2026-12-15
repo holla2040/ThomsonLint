@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ThomsonLint non-interactive review pipeline — the cross-platform port of run_review.sh.
+"""ThomsonLint non-interactive review pipeline (Windows, macOS, Linux).
 
 Usage:
     python tools/run_review.py                    # capture the design open in Fusion, review it
@@ -15,7 +15,7 @@ Environment:
     THOMSONLINT_BUDGET      Max spend in USD per run (default: 10 [dollars])
     THOMSONLINT_NO_CAPTURE  1 = same as --no-capture (exports you made yourself)
 
-Requirements: the ``claude`` (Claude Code CLI) on PATH. No jq: the CLI's JSON
+Requirements: the ``claude`` (Claude Code CLI) on PATH. The CLI's JSON
 envelope is parsed here. The validate and report steps run under the same
 Python interpreter as this script (``sys.executable``), so a venv just works.
 
@@ -288,8 +288,8 @@ def build_claude_cmd(claude: str, prompt: str, model: str, budget: str,
     ]
 
 
-def _jq_raw(value) -> str:
-    """What ``jq -r`` prints for a value: strings raw, everything else as JSON."""
+def _as_text(value) -> str:
+    """Text for a file: strings raw, everything else as JSON."""
     if isinstance(value, str):
         return value
     return json.dumps(value, indent=2, ensure_ascii=False)
@@ -501,15 +501,15 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
 
         # Claude sometimes doesn't write the findings file itself (e.g. its
         # gen_report call was blocked for approval); recover it from the
-        # envelope's structured output, as run_review.sh does. A file left
-        # from an earlier run is not this run's findings.
+        # envelope's structured output.
+        # A file left from an earlier run is not this run's findings.
         written = findings.exists() and _file_state(findings) != before
         if not written:
             if structured is None and findings.exists():
                 raise PipelineError(
                     f"the reviewer produced no findings, and {_rel(findings)} is "
                     "from an earlier run; nothing was reported.")
-            findings.write_text(_jq_raw(structured) + "\n", encoding="utf-8")
+            findings.write_text(_as_text(structured) + "\n", encoding="utf-8")
         print(f"      Findings : {_rel(findings)}")
     except PipelineError as exc:
         print(f"ERROR: {exc}")

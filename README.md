@@ -68,7 +68,7 @@ To review exports you made yourself (the manual ULP path), skip the capture with
    python tools/run_review.py --no-capture MySpecialProject
    ```
 
-It needs the `claude` command (Claude Code CLI) on your PATH; `jq` is not needed. The model and spend cap come from `THOMSONLINT_MODEL` / `THOMSONLINT_BUDGET`. The original [run_review.sh](./run_review.sh) (bash, needs `jq`) still works on Linux/macOS, but does not capture from Fusion.
+It needs the `claude` command (Claude Code CLI) on your PATH. The model and spend cap come from `THOMSONLINT_MODEL` / `THOMSONLINT_BUDGET`.
 
 ## 1. Project Overview
 
@@ -117,7 +117,7 @@ The repository is organized as follows:
 -   [tools/validate_findings.py](./tools/validate_findings.py): Coverage validator — schema-checks the findings JSON, lists every input in the design's folder, and every shared datasheet for a part it places, not cited in any `evidence[].source`, flags missing required fields, and rejects issues about a datasheet file or claiming a fuse rating or part number is missing when the part's attributes hold it. Mandatory gate before generating the HTML report.
 -   [tools/gen_report.py](./tools/gen_report.py): Generates the self-contained HTML review report from findings JSON; embeds image evidence as inline thumbnails.
 -   [tools/fusion_bridge.py](./tools/fusion_bridge.py) / [tools/fusion_export.py](./tools/fusion_export.py): Live capture from a running Fusion session (see [Reading from Fusion Electronics](#reading-from-fusion-electronics)).
--   [tools/run_review.py](./tools/run_review.py): Non-interactive review pipeline ([run_review.sh](./run_review.sh) is the original bash version).
+-   [tools/run_review.py](./tools/run_review.py): Non-interactive review pipeline.
 -   [validate_json.py](./validate_json.py): A Python script for validating the JSON files against their schemas; exits non-zero if any file fails.
 -   [tools/gen_context.py](./tools/gen_context.py): Generates the review instructions file ([gen_context.sh](./gen_context.sh) is the original bash version; both produce identical output).
 -   [requirements.txt](./requirements.txt): Python dependencies (`jsonschema`).
@@ -399,7 +399,7 @@ Claude Code will:
 5. Write findings to `exports/<project>-findings.json`, run [validate_findings.py](./tools/validate_findings.py) (mandatory coverage gate), and produce `exports/<project>-review.html` via [gen_report.py](./tools/gen_report.py) (see [Outputs](#outputs))
 
 It is also possible to run this whole process automatically (Windows, macOS, or Linux)
-with the [run_review.py](./tools/run_review.py) script ([run_review.sh](./run_review.sh) is the bash original):
+with the [run_review.py](./tools/run_review.py) script:
 
 ```bash
 cd ThomsonLint

@@ -17,7 +17,7 @@ The framework is named after J.J. Thomson, discoverer of the electron, reflectin
 
 ## Commands
 
-The tools run natively on Windows (PowerShell) and macOS with identical commands — Python 3.10+, a venv at `.venv`, `python -m pip install -r requirements.txt` (README "Prerequisites"). WSL2 is a legacy fallback (README §7 "Running under WSL2 (legacy)"; the `wsl-final` tag is the last WSL-only version). The `.sh` scripts remain for bash users; the Python ports below are the primary path.
+The tools run natively on Windows (PowerShell) and macOS with identical commands — Python 3.10+, a venv at `.venv`, `python -m pip install -r requirements.txt` (README "Prerequisites"). WSL2 is a legacy fallback (README §7 "Running under WSL2 (legacy)"; the `wsl-final` tag is the last WSL-only version). `gen_context.sh` remains for bash users; the Python port below is the primary path.
 
 ### Validate JSON files
 ```bash
@@ -36,7 +36,7 @@ Byte-identical to `./gen_context.sh > review_instructions.txt`. Use `-o`, not `>
 ```bash
 python tools/run_review.py [--no-capture] [project]
 ```
-Captures the design open in Fusion first (`fusion_bridge.main(["ping"])`, then `fusion_export.run`, in-process) and reviews the folder that capture wrote; stops before calling `claude` if Fusion does not answer, and errors if a named project is not the one open (issues #34, #35). `--no-capture` / `THOMSONLINT_NO_CAPTURE=1` reviews existing exports instead (the old behaviour of `run_review.sh`). Needs `claude` on PATH, no `jq`; validate/report steps run under the same interpreter.
+Captures the design open in Fusion first (`fusion_bridge.main(["ping"])`, then `fusion_export.run`, in-process) and reviews the folder that capture wrote; stops before calling `claude` if Fusion does not answer, and errors if a named project is not the one open (issues #34, #35). `--no-capture` / `THOMSONLINT_NO_CAPTURE=1` reviews existing exports instead. Needs `claude` on PATH; validate/report steps run under the same interpreter.
 
 ### Validate findings coverage (mandatory before report)
 ```bash
@@ -116,12 +116,12 @@ ULP-free capture: emits the same `-thomson-export-{sch,brd,stack}.json` contract
 
 **Every requested change is applied to the whole project, not just the file it was noticed in.** Before calling a change done:
 
-1. Search the whole repo (code, the `.sh` scripts and their `.py` ports, the ULPs and the KiCad exporter, docs, README, tests, configs) for every other place the same value, default or pattern appears, and change those too. The pairs that drift: `run_review.py` / `run_review.sh`, `gen_context.py` / `gen_context.sh`, `fusion_export.py` / `fusion-electronics-export.ulp` / `kicad-export.py`, and code / `docs/REVIEWER_INSTRUCTIONS.md` / README. If a place deliberately stays different, say so.
+1. Search the whole repo (code, `gen_context.sh` and its `.py` port, the ULPs and the KiCad exporter, docs, README, tests, configs) for every other place the same value, default or pattern appears, and change those too. The pairs that drift: `gen_context.py` / `gen_context.sh`, `fusion_export.py` / `fusion-electronics-export.ulp` / `kicad-export.py`, and code / `docs/REVIEWER_INSTRUCTIONS.md` / README. If a place deliberately stays different, say so.
 2. **Before every commit, a fresh subagent that has not seen the work reviews it.** It, and every other subagent that reviews work in this project, runs on the current Opus (Agent tool, `model: "opus"`: the alias, never a pinned version). Give it the original request in the user's words, and have it check that request against the **whole repo, not just the diff**, and list every place still not updated. Fix what it finds before committing.
 
 ## Standing Rule: Question Hard-Coded Values in Contributions
 
-**Any contributed change, from anyone (Turbo included), that hard-codes a model, limit, budget or path is flagged and questioned before it is merged or ported.** Name each such value, ask why it is fixed and what happens when it ages, and prefer an alias, a setting or a derived value. Porting counts: `claude-opus-4-7` came in with the original `run_review.sh` in May 2026, was copied unquestioned into `run_review.py`, and ran every scripted review on an old model until December.
+**Any contributed change, from anyone (Turbo included), that hard-codes a model, limit, budget or path is flagged and questioned before it is merged or ported.** Name each such value, ask why it is fixed and what happens when it ages, and prefer an alias, a setting or a derived value. Porting counts: `claude-opus-4-7` came in with the original shell script (since removed) in May 2026, was copied unquestioned into `run_review.py`, and ran every scripted review on an old model until December.
 
 ## Pre-Commit Requirement
 
