@@ -348,7 +348,7 @@ def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
     assert set(flags["--allowedTools"].split(",")) == {
         "Read", "Write", "WebSearch", "WebFetch", "Bash(curl:*)", "Bash(wget:*)",
         "Bash(python tools/validate_findings.py:*)", "Bash(python3 tools/validate_findings.py:*)"}
-    assert flags["--model"] == "claude-opus-4-7"
+    assert flags["--model"] == "opus"
     assert flags["--output-format"] == "json"
     assert json.loads(flags["--json-schema"]) == json.loads(
         (REPO / "tests" / "findings_schema.json").read_text(encoding="utf-8"))

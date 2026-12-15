@@ -10,7 +10,8 @@ Usage:
     python tools/run_review.py --scope brd        # layout findings only
 
 Environment:
-    THOMSONLINT_MODEL       Claude model to use (default: claude-opus-4-7)
+    THOMSONLINT_MODEL       Claude model to use (default: opus, Claude Code's
+                            alias for the current Opus)
     THOMSONLINT_BUDGET      Max spend in USD per run (default: 10 [dollars])
     THOMSONLINT_NO_CAPTURE  1 = same as --no-capture (exports you made yourself)
 
@@ -62,7 +63,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_context  # noqa: E402
 
-DEFAULT_MODEL = "claude-opus-4-7"
+DEFAULT_MODEL = "opus"     # an alias, so it follows new Opus releases
 DEFAULT_BUDGET = "10"
 # The validator commands let the reviewer check and fix its own findings, as
 # /design-review does (issue #38). Both spellings: macOS has no ``python``
