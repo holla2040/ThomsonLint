@@ -34,4 +34,5 @@ jobs:
       - name: Validate repository JSON
         run: python validate_json.py
       - name: Run the normal test suite
-        run: python -m pytest -q -rsx tests
+        # Keep tmp_path on the checkout drive for the validator's relative paths.
+        run: python -m pytest -q -rsx --basetemp="${{ runner.temp }}/pytest" tests
