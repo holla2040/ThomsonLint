@@ -309,32 +309,63 @@ string GuessVoltage(string name) {
   return "";
 }
 
-// Classify component by reference designator prefix and description
+// Type of a reference prefix; "" if unknown. The same table is in
+// fusion_export.py and kicad-export.py: change all three.
+string PrefixType(string p) {
+  if (p == "U" || p == "IC") return "IC";
+  if (p == "C" || p == "CAP" || p == "CIN" || p == "COUT" || p == "CBULK" || p == "CBOOT" || p == "CBYP") return "capacitor";
+  if (p == "CVCC" || p == "CVDD" || p == "CDEC" || p == "CVIN" || p == "CSS" || p == "CFF") return "capacitor";
+  if (p == "R" || p == "RES" || p == "RSENSE" || p == "RSH" || p == "RSHUNT") return "resistor";
+  if (p == "RFB" || p == "RPU" || p == "RPD") return "resistor";
+  if (p == "L" || p == "LOUT") return "inductor";
+  if (p == "Q") return "transistor";
+  if (p == "J" || p == "CN" || p == "CON" || p == "CONN" || p == "JST" || p == "JTAG") return "connector";
+  if (p == "X" || p == "Y" || p == "XTAL") return "crystal";
+  if (p == "F") return "fuse";
+  if (p == "FB") return "ferrite_bead";
+  if (p == "T") return "transformer";
+  if (p == "TP") return "test_point";
+  if (p == "K") return "relay";
+  if (p == "S" || p == "SW") return "switch";
+  if (p == "BT") return "battery";
+  if (p == "LED") return "LED";
+  if (p == "TVS") return "TVS";
+  if (p == "FID") return "fiducial";
+  return "";
+}
+
+// Classify component by the whole letter prefix of its reference (TP1 is no
+// transformer, DBGSER no diode) and its description
 string ClassifyComponent(string ref, string desc) {
   if (strlen(ref) == 0) return "unknown";
-  char first = ref[0];
-  if (first == 'U') return "IC";
-  if (first == 'C') return "capacitor";
-  if (first == 'R') return "resistor";
-  if (first == 'L') return "inductor";
-  if (first == 'D') {
+  string upref = strupr(ref);
+  int n = 0;
+  while (n < strlen(upref) && upref[n] >= 'A' && upref[n] <= 'Z') n++;
+  if (n == 0) return "other";
+  string prefix = strsub(upref, 0, n);
+  string known = PrefixType(prefix);
+  if (known != "") return known;
+  if (prefix == "DIODE" || (prefix[0] == 'D' && n <= 2)) {
     string upper = strupr(desc);
     if (strstr(upper, "LED") != -1) return "LED";
     if (strstr(upper, "TVS") != -1 || strstr(upper, "ESD") != -1) return "TVS";
     if (strstr(upper, "ZENER") != -1) return "zener";
     return "diode";
   }
-  if (first == 'Q') return "transistor";
-  if (first == 'J') return "connector";
-  if (first == 'X' || first == 'Y') return "crystal";
-  if (first == 'F') return "fuse";
-  if (first == 'T') return "transformer";
-  if (first == 'K') return "relay";
-  if (ref[0] == 'F' && ref[1] == 'B') return "ferrite_bead";
-  if (ref[0] == 'T' && ref[1] == 'P') return "test_point";
-  if (ref[0] == 'S' && ref[1] == 'W') return "switch";
-  if (ref[0] == 'B' && ref[1] == 'T') return "battery";
+  if (n == 2 && prefix[0] != 'S') {  // SP1, SH1: no switch
+    known = PrefixType(strsub(prefix, 0, 1));
+    if (known != "") return known;
+  }
   return "other";
+}
+
+// Attribute values that mean "nothing here" (same list as fusion_export.py)
+int IsPlaceholder(string value) {
+  string v = strlwr(value);
+  while (strlen(v) > 0 && v[0] == ' ') v = strsub(v, 1);
+  while (strlen(v) > 0 && v[strlen(v) - 1] == ' ') v = strsub(v, 0, strlen(v) - 1);
+  return v == "" || v == "none" || v == "null" || v == "n/a" || v == "na" || v == "tbd"
+      || v == "tbc" || v == "?" || v == "-" || v == "unknown";
 }
 
 // Guess differential interface from net name
@@ -449,10 +480,17 @@ output(FileName, "wt") {
         int skip = 0;
         if (strstr(P.value, "FID") == 0) skip++;
         if (strstr(P.value, "DNP") == 0) skip++;
+        // The placed part's own description wins over the library headline,
+        // which is written once for every variant (issue #44)
+        string partDesc = "", partDescVar = "";
         P.attributes(A) {
           if (A.name == "DNI" && A.value == "1") skip++;
           if (A.name == "DNP" && A.value == "1") skip++;
+          if (A.name == "DESCRIPTION" && !IsPlaceholder(A.value)) partDesc = A.value;
+          if (A.name == "DESC_VAR" && !IsPlaceholder(A.value)) partDescVar = A.value;
         }
+        if (partDesc == "") partDesc = partDescVar;
+        if (partDesc == "") partDesc = P.device.headline;
 
         totalParts++;
 
@@ -462,11 +500,12 @@ output(FileName, "wt") {
         printf("      \"value\": \"%s\",\n", jsonEscape(P.value));
         printf("      \"package\": \"%s\",\n", jsonEscape(P.device.package.name));
         printf("      \"device\": \"%s\",\n", jsonEscape(P.device.name));
-        printf("      \"description\": \"%s\",\n", jsonEscape(P.device.headline));
+        printf("      \"description\": \"%s\",\n", jsonEscape(partDesc));
         printf("      \"populate\": %s,\n", (P.populate && skip == 0) ? "true" : "false");
 
         // Component type classification
-        string compType = ClassifyComponent(P.name, P.device.headline);
+        string compType = ClassifyComponent(P.name, partDesc);
+        if (compType == "diode") compType = ClassifyComponent(P.name, P.device.headline);
         printf("      \"type\": \"%s\",\n", compType);
 
         // Attributes
@@ -948,13 +987,14 @@ output(FileName, "wt") {
 
         S.contactrefs(CR) {
           string ref = CR.element.name;
-          if (ref[0] == 'U') {
+          string kind = ClassifyComponent(ref, "");
+          if (kind == "IC") {
             icRef[numIcPins] = ref;
             icPin[numIcPins] = CR.contact.name;
             icPinX[numIcPins] = CR.contact.x;
             icPinY[numIcPins] = CR.contact.y;
             numIcPins++;
-          } else if (ref[0] == 'C') {
+          } else if (kind == "capacitor") {
             capRef[numCapPins] = ref;
             capPin[numCapPins] = CR.contact.name;
             capPinX[numCapPins] = CR.contact.x;

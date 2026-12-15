@@ -50,6 +50,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -59,6 +60,7 @@ from fusion_bridge import (DEFAULT_SHARE, MAX_PAGES, BridgeError, FusionBridge,
                            to_fusion_path, truncated_read)
 from run_history import _repo_rel, clear_generated, now_export_date, snapshot_run
 import fusion_scripts
+from shared_files import PLACEHOLDERS, SHARED, shared_dir
 
 # 1.1: Fusion 2707.1.23 additions (all additive): net-class clearance, the
 # active variant, pin maps, unconnected pins, airwires with their end pads,
@@ -69,8 +71,9 @@ VERSION = "1.1"
 # Classification helpers — faithful ports of the ULP logic (bug-compatible
 # where the ULP has quirks, e.g. "15V0-SERIES" guessing "5V"). Parity with
 # the committed exports matters more than fixing heuristics here. Exception:
-# the ULP types TP refs as transformers; a review reported that to the
-# designer as a library bug (issue #46), so they are test points here.
+# component types go by the whole reference prefix, here and in the ULP. By
+# first letter, TP refs were transformers, FB fuses and IC refs "other", and a
+# review blamed the designer's library for it (issue #46).
 # ---------------------------------------------------------------------------
 
 _POWER_TOKENS = (
@@ -190,21 +193,35 @@ def guess_diff_interface(name: str) -> str:
     return "unknown"
 
 
+# Reference prefix (all its letters) -> type. The same table is in
+# fusion-electronics-export.ulp and kicad-export.py: change all three.
+REF_TYPES = {
+    "U": "IC", "IC": "IC", "C": "capacitor", "R": "resistor", "L": "inductor",
+    "Q": "transistor", "J": "connector", "CN": "connector", "CON": "connector",
+    "X": "crystal", "Y": "crystal", "F": "fuse", "FB": "ferrite_bead", "T": "transformer",
+    "TP": "test_point", "K": "relay", "S": "switch", "SW": "switch", "BT": "battery",
+    "CONN": "connector", "JST": "connector", "JTAG": "connector", "XTAL": "crystal",
+    "RES": "resistor", "CAP": "capacitor",
+    "CIN": "capacitor", "COUT": "capacitor", "CBULK": "capacitor", "CBOOT": "capacitor",
+    "CBYP": "capacitor", "RSENSE": "resistor", "RSH": "resistor", "RSHUNT": "resistor",
+    "LOUT": "inductor",
+    "CVCC": "capacitor", "CVDD": "capacitor", "CDEC": "capacitor", "CVIN": "capacitor",
+    "CSS": "capacitor", "CFF": "capacitor", "RFB": "resistor", "RPU": "resistor",
+    "RPD": "resistor",
+    "LED": "LED", "TVS": "TVS", "FID": "fiducial",
+}
+
+
 def classify_component(ref: str, desc: str) -> str:
+    """Type from the whole letter prefix of the reference. An unknown prefix
+    of two letters goes by its first (RN1: resistor); a longer one is a name,
+    not a prefix (DBGSER is no diode)."""
     if not ref:
         return "unknown"
-    if ref[:2] == "TP":
-        return "test_point"
-    first = ref[0]
-    if first == "U":
-        return "IC"
-    if first == "C":
-        return "capacitor"
-    if first == "R":
-        return "resistor"
-    if first == "L":
-        return "inductor"
-    if first == "D":
+    prefix = re.match(r"[A-Za-z]*", ref).group().upper()
+    if prefix in REF_TYPES:
+        return REF_TYPES[prefix]
+    if prefix == "DIODE" or (prefix[:1] == "D" and len(prefix) <= 2):
         upper = desc.upper()
         if "LED" in upper:
             return "LED"
@@ -213,29 +230,9 @@ def classify_component(ref: str, desc: str) -> str:
         if "ZENER" in upper:
             return "zener"
         return "diode"
-    if first == "Q":
-        return "transistor"
-    if first == "J":
-        return "connector"
-    if first in ("X", "Y"):
-        return "crystal"
-    if first == "F":
-        return "fuse"
-    if first == "T":
-        return "transformer"
-    if first == "K":
-        return "relay"
-    if ref[:2] == "FB":
-        return "ferrite_bead"
-    if ref[:2] == "SW":
-        return "switch"
-    if ref[:2] == "BT":
-        return "battery"
+    if len(prefix) == 2 and prefix[0] != "S":       # SP1, SH1: no switch
+        return REF_TYPES.get(prefix[0], "other")
     return "other"
-
-
-# Attribute values that mean "nothing here" (validate_findings.py has the same).
-PLACEHOLDERS = {"", "none", "null", "n/a", "na", "tbd", "tbc", "?", "-", "unknown"}
 
 
 def component_description(attributes: dict, headline: str) -> str:
@@ -335,8 +332,9 @@ def sanitize(s: str) -> str:
 def extract_base_name(fullpath: str) -> str:
     """Design name from a path — the ULP's rules: strip dir, extension, a
     trailing Fusion ' v<digits>' suffix, and map spaces to underscores."""
-    base = fullpath.replace("\\", "/").rsplit("/", 1)[-1]
-    if "." in base[1:]:
+    base = _file_stem(fullpath)     # a "/" in a bare name is not a folder
+    known = fullpath.strip().lower().endswith((".sch", ".brd", ".fsch", ".fbrd"))
+    if not known and "." in base[1:]:
         base = base.rsplit(".", 1)[0]
     parts = base.rsplit(" v", 1)
     if len(parts) == 2 and parts[1].isdigit() and parts[0]:
@@ -580,13 +578,17 @@ def _file_stem(path: str) -> str:
 
     Only a known electronics extension is stripped: Fusion reports a drawing
     sometimes as its temp-file path and sometimes as the bare document name,
-    and a design name may itself contain a dot.
+    and a design name may itself contain a dot, or a slash ("Widget
+    (Rev/2)"), which Fusion writes as "_" in the file name. Characters a
+    file name can't hold come back as "_", so both forms compare equal.
     """
-    stem = (path or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
-    for ext in (".sch", ".brd", ".fsch", ".fbrd"):
-        if stem.lower().endswith(ext) and len(stem) > len(ext):
-            return stem[: -len(ext)].strip()
-    return stem
+    stem = (path or "").strip()
+    ext = next((e for e in (".sch", ".brd", ".fsch", ".fbrd")
+                if stem.lower().endswith(e) and len(stem) > len(e)), "")
+    stem = stem[: len(stem) - len(ext)]
+    if ext or re.match(r"(?:[A-Za-z]:)?[\\/]", stem):      # a path, not a bare name
+        stem = stem.replace("\\", "/").rsplit("/", 1)[-1]
+    return re.sub(r'[\\/:*?"<>|]', "_", stem).strip()
 
 
 def _supplement_block(supp: dict, section: str, row_name: str) -> tuple[dict, dict | None]:
@@ -1013,6 +1015,18 @@ class Exporter:
         except (BridgeError, ValueError, KeyError, TypeError):
             return None
 
+    def _script_file(self, name: str) -> str | None:
+        """Where an in-Fusion script may write a result too big for stdout, as
+        Fusion sees the path; None without a usable share directory."""
+        if not self.share:
+            return None
+        try:
+            d = Path(self.share).expanduser() / "exports"
+            d.mkdir(parents=True, exist_ok=True)
+            return to_fusion_path(str(d / f"thomsonlint-{name}.json")).replace("\\", "/")
+        except (OSError, BridgeError):
+            return None
+
     def supplement(self, need: str | None = None) -> dict:
         """The read-only supplement (``fusion_scripts.SUPPLEMENT_SCRIPT``).
 
@@ -1028,16 +1042,9 @@ class Exporter:
         if self._supp is not None and (need is None or need in self._supp
                                        or not self._supp.get("available")):
             return self._supp
-        path = None
-        if self.share:
-            try:
-                d = Path(self.share).expanduser() / "exports"
-                d.mkdir(parents=True, exist_ok=True)
-                path = to_fusion_path(str(d / "thomsonlint-supplement.json")).replace("\\", "/")
-            except (OSError, BridgeError):
-                path = None
         self._supp = fusion_scripts.run_script(
-            self.bridge, fusion_scripts.supplement_script(path), fusion_scripts.MARK_SUPP)
+            self.bridge, fusion_scripts.supplement_script(self._script_file("supplement")),
+            fusion_scripts.MARK_SUPP)
         return self._supp
 
     def ensure_schematic(self) -> None:
@@ -1613,9 +1620,10 @@ class Exporter:
                 if not ref or pad is None:
                     continue
                 row = (ref, pad.get("name", ""), pad["x"], pad["y"])
-                if ref[0] == "U":
+                kind = classify_component(ref, "")
+                if kind == "IC":
                     ic_pins.append(row)
-                elif ref[0] == "C":
+                elif kind == "capacitor":
                     cap_pins.append(row)
             for ic in ic_pins:
                 best, best_d = None, 99999.0
@@ -1682,7 +1690,8 @@ class Exporter:
                                  "material are not exposed by the Fusion API "
                                  "(nor to ULPs: they live in the design rules). "
                                  "Copper weight can be given in copper.json in "
-                                 "the export folder; see copper_weight_source."),
+                                 "the export folder, or in exports/_shared/ for "
+                                 "every design; see copper_weight_source."),
         }
         apply_board_supplement(brd, self.supplement("board"), board.get("name", ""))
         return brd, stack
@@ -1745,7 +1754,8 @@ class Exporter:
         records ``modified_by_drc`` so a build that behaves differently shows.
         """
         return fusion_scripts.run_script(
-            self.bridge, fusion_scripts.run_drc_script(), fusion_scripts.MARK_DRC)
+            self.bridge, fusion_scripts.run_drc_script(self._script_file("drc")),
+            fusion_scripts.MARK_DRC)
 
     def gather_drc_fresh(self) -> dict | None:
         """``--run-drc``: run the DRC, then export the results it left.
@@ -1786,7 +1796,8 @@ class Exporter:
         (``Schematic.checked``) says whether that is still current.
         """
         res = fusion_scripts.run_script(
-            self.bridge, fusion_scripts.erc_script(run), fusion_scripts.MARK_ERC)
+            self.bridge, fusion_scripts.erc_script(run, self._script_file("erc")),
+            fusion_scripts.MARK_ERC)
         if not res.get("available") or "errors" not in res:
             if run:
                 print(f"warning: --run-erc did not run "
@@ -1963,7 +1974,7 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
         out = Path(args.out) if args.out else Path(args.exports_root) / key
         out.mkdir(parents=True, exist_ok=True)
         if "brd" in args.archive_kinds and not getattr(args, "no_board", False):
-            load_copper_config(out)     # a bad copper.json stops here (#39)
+            copper_configs(out)     # a bad copper.json stops here (#39)
         kept = snapshot_run(out, key, require_exports=False)
         cleared = clear_generated(out, key, args.archive_kinds)
         if kept and cleared:
@@ -2015,7 +2026,7 @@ def check_read_source(info: dict, row_name: str) -> None:
         return
     stem = _file_stem(row_name)
     info["read_source"] = stem
-    info["read_source_matches"] = stem.strip().lower() == info["name"].strip().lower()
+    info["read_source_matches"] = stem.lower() == _file_stem(info["name"]).lower()
     if not info["read_source_matches"]:
         print(f"WARNING: the active document is '{info['name']}' but Fusion's "
               f"read tool is returning '{stem}'. With several designs open and "
@@ -2138,6 +2149,25 @@ def load_copper_config(folder: Path) -> dict | None:
     return cfg
 
 
+def copper_configs(folder: Path) -> list[tuple[Path, dict]]:
+    """The ``copper.json`` files that apply to an export folder, the design's
+    own first, then ``exports/_shared/copper.json`` (issue #47)."""
+    shared = shared_dir(folder)
+    found = []
+    for where in (folder, shared):
+        cfg = load_copper_config(where) if where is not None else None
+        if cfg is not None:
+            found.append((where / COPPER_FILE, cfg))
+    return found
+
+
+def _copper_oz(cfg: dict, entry: dict):
+    """A layer's weight in one ``copper.json``: by name, number, or default."""
+    layers = cfg.get("layers") or {}
+    return layers.get(entry["layer_name"],
+                      layers.get(str(entry["layer_number"]), cfg.get("default_oz")))
+
+
 def _is_oz(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
 
@@ -2146,13 +2176,20 @@ def apply_copper_weights(stack: dict, folder: Path) -> None:
     """Give each copper_stack entry a ``copper_oz`` (issue #36).
 
     Fusion's API does not expose layer copper thickness, so it comes from a
-    file the designer writes in the export folder, ``copper.json``:
+    file the designer writes, ``copper.json``:
     ``{"default_oz": 1, "layers": {"Bottom": 2}}`` (layers by name or number).
+    ``exports/_shared/copper.json`` serves every design; one in the export
+    folder overrides it layer by layer (issue #47). The design's own file is
+    asked first, its ``default_oz`` included; layers it says nothing about
+    come from the shared one.
     Without it ``copper_oz`` is null and ``copper_weight_source`` says why.
     An invalid file raises CaptureError (``load_copper_config``).
     """
-    cfg = load_copper_config(folder)
-    layers_cfg = (cfg or {}).get("layers") or {}
+    configs = copper_configs(folder)
+    own = folder / COPPER_FILE
+    shared = shared_dir(folder)
+    # A shared file may name layers only some boards have: no warning for it.
+    layers_cfg = next((cfg.get("layers") or {} for path, cfg in configs if path == own), {})
     known = {e["layer_name"] for e in stack.get("copper_stack", [])} | {
         str(e["layer_number"]) for e in stack.get("copper_stack", [])}
     for name in layers_cfg:
@@ -2160,16 +2197,37 @@ def apply_copper_weights(stack: dict, folder: Path) -> None:
             print(f"warning: {COPPER_FILE}: layer {name!r} is not a copper layer of "
                   f"this board (copper layers: {', '.join(sorted(known))})",
                   file=sys.stderr)
-    default = (cfg or {}).get("default_oz")
+    used = []
     for entry in stack.get("copper_stack", []):
-        oz = layers_cfg.get(entry["layer_name"],
-                            layers_cfg.get(str(entry["layer_number"]), default))
-        entry["copper_oz"] = oz if isinstance(oz, (int, float)) else None
-    stack["copper_weight_source"] = (
-        f"{COPPER_FILE} in the export folder (designer-supplied)" if cfg is not None
-        else f"unknown: the Fusion API does not expose layer copper thickness; "
-             f"write {COPPER_FILE} in the export folder, e.g. "
-             '{"default_oz": 1, "layers": {"Bottom": 2}}')
+        entry["copper_oz"] = None
+        for path, cfg in configs:
+            oz = _copper_oz(cfg, entry)
+            if oz is not None:
+                entry["copper_oz"] = oz
+                if path not in used:
+                    used.append(path)
+                break
+    unset = [e["layer_name"] for e in stack.get("copper_stack", []) if e["copper_oz"] is None]
+    for path, cfg in configs:
+        stray = [k for k in cfg.get("layers") or {} if k not in known]
+        if path != own and stray and unset:
+            print(f"warning: {path}: no copper layer named {', '.join(map(repr, stray))} on "
+                  f"this board, and no weight for {', '.join(unset)}", file=sys.stderr)
+    names = {own: f"{COPPER_FILE} in the export folder"}
+    sources = [names.get(path, f"exports/{SHARED}/{COPPER_FILE}")
+               for path, _ in configs if path in used]
+    if sources:
+        stack["copper_weight_source"] = (
+            " over ".join(sources) + " (designer-supplied)")
+    elif configs:
+        stack["copper_weight_source"] = (
+            f"unknown: {COPPER_FILE} gives no weight for this board's copper layers")
+    else:
+        stack["copper_weight_source"] = (
+            "unknown: the Fusion API does not expose layer copper thickness; "
+            f"write {COPPER_FILE} in the export folder, "
+            + (f"or exports/{SHARED}/{COPPER_FILE} for every design, " if shared else "")
+            + 'e.g. {"default_oz": 1, "layers": {"Bottom": 2}}')
 
 
 def cmd_brd(exp: Exporter, args) -> None:

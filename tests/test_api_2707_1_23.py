@@ -926,3 +926,57 @@ def test_erc_script_reads_only_unless_asked_to_run(monkeypatch):
     assert fusion.calls == [("executeCommands", ["ERC;"])]
     assert out["ran"] is True and out["checked_after"] is True
     assert out["command_status"] == [[0, []]]
+
+
+def test_a_slash_in_the_design_name_is_not_another_design(capsys):
+    """a design named "Widget (Rev/2)": Fusion's file name has "_"."""
+    doc, row = "Widget (Rev/2)", "/var/T/x/Widget (Rev_2).sch"
+    assert fx._file_stem(doc) == fx._file_stem(row) == "Widget (Rev_2)"
+    info = {"available": True, "name": doc}
+    fx.check_read_source(info, row)
+    assert info["read_source_matches"] is True and not capsys.readouterr().err
+    supp = make_supplement()
+    supp["schematic"]["name"] = doc
+    assert fx.apply_schematic_supplement(sch_doc(), supp, row)["supplement"]["available"] is True
+    fx.check_read_source(info, "/var/T/x/Power.sch")
+    assert info["read_source_matches"] is False
+
+
+def test_sizeable_script_results_go_through_a_file(tmp_path, capsys):
+    """Fusion dropped 10,000 characters of stdout on a large design."""
+    space = {}
+    src = fs.supplement_script("x")
+    body = src[src.index("def _tl_emit("):src.index("def _tl_msgs(")]
+    exec("import json\n" + body, space)
+    path = (tmp_path / "r.json").as_posix()
+    big = {"pins": ["p" * 50] * 100}
+    space["_tl_emit"](fs.MARK_SUPP, big, path)
+    printed = capsys.readouterr().out
+    assert len(printed) < 2000 and fs.parse_marked(printed, fs.MARK_SUPP) == big
+    space["_tl_emit"](fs.MARK_SUPP, {"a": 1}, path)
+    assert capsys.readouterr().out == fs.MARK_SUPP + '{"a": 1}\n'
+
+
+def test_every_result_script_gets_a_file_to_write_to(tmp_path):
+    bridge = MarkBridge(dict(sch_tables(), **brd_tables()), {
+        fs.MARK_SUPP: make_supplement(), fs.MARK_ERC: {"ran": True, "errors": []},
+        fs.MARK_DRC: {"ran": True, "errors": []}})
+    exp = fx.Exporter(bridge, share=str(tmp_path))
+    exp.supplement(), exp.run_drc(), exp.gather_erc(run=True)
+    sent = "\n".join(bridge.scripts)
+    for name in ("supplement", "drc", "erc"):
+        assert f"thomsonlint-{name}.json" in sent
+
+
+def test_script_result_path_under_wsl(monkeypatch):
+    monkeypatch.setattr(fs.os, "name", "posix")
+    assert fs._local_path("C:/Users/Public/x.json") == "/mnt/c/Users/Public/x.json"
+    assert fs._local_path("/Users/me/.thomsonlint/x.json") == "/Users/me/.thomsonlint/x.json"
+    monkeypatch.setattr(fs.os, "name", "nt")
+    assert fs._local_path("C:/Users/x.json") == "C:/Users/x.json"
+
+
+def test_a_slash_in_a_bare_name_is_not_a_folder():
+    assert fx.extract_base_name("Widget (Rev/2)") == "Widget_(Rev_2)"
+    assert fx.extract_base_name("C:/T/my.design sch.sch") == "my.design_sch"
+    assert fx.extract_base_name("C:/T/comet sch v12.sch") == "comet_sch"

@@ -33,6 +33,8 @@ What it does, in order:
    The reviewer may run ``python tools/validate_findings.py`` on its own
    findings file and fix what it reports (issue #38); this interpreter's
    directory is put first on its PATH so ``python`` is the one running here.
+   If claude stops early (e.g. on its budget) but has written its findings,
+   they are still reported, with a warning; the exit code is claude's.
 4. Prints Claude's closing message (never the findings JSON or the raw
    envelope, issue #33) and the cost; if Claude wrote no findings file, writes
    the envelope's ``structured_output`` to <export folder>/<project>-findings.json
@@ -43,7 +45,7 @@ What it does, in order:
    without discarding the review; then tools/gen_report.py
 
 Example with overrides (PowerShell):
-    $env:THOMSONLINT_MODEL = "claude-sonnet-4-6"; $env:THOMSONLINT_BUDGET = "15"
+    $env:THOMSONLINT_MODEL = "sonnet"; $env:THOMSONLINT_BUDGET = "15"
     python tools/run_review.py
 """
 
@@ -62,6 +64,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_context  # noqa: E402
+import shared_files  # noqa: E402
 
 DEFAULT_MODEL = "opus"     # an alias, so it follows new Opus releases
 DEFAULT_BUDGET = "10"
@@ -219,7 +222,8 @@ def build_prompt(project: str, review_date: str, sch: str | None = None,
     return (
         "Follow the instructions in review_instructions.txt exactly. "
         f"The export folder is {folder}/: write every working file there and "
-        "nowhere outside the repository. "
+        "nowhere outside the repository, except datasheets, which go in "
+        f"{shared_files.SHARED_DATASHEETS}/. "
         + step0 + inputs + scope_text +
         f"Write the findings to {folder}/{project}-findings.json and run "
         f"'python {VALIDATOR} {folder}/{project}-findings.json'; fix every "
@@ -355,6 +359,29 @@ def _run_step(cmd: list[str]) -> None:
         raise SystemExit(rc)
 
 
+def _finished(findings: Path, before) -> bool:
+    """Whether this run wrote a findings file that is whole JSON."""
+    if not findings.exists() or _file_state(findings) == before:
+        return False
+    try:
+        return isinstance(json.loads(findings.read_text(encoding="utf-8")), dict)
+    except (OSError, ValueError):
+        return False
+
+
+def repair_file(findings: Path) -> list[str]:
+    """``repair_verdicts`` on a findings file; rewrites it if needed."""
+    try:
+        doc = json.loads(findings.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []       # validate_json reports it
+    fixed = repair_verdicts(doc, _verdicts(REPO_ROOT / "tests" / "findings_schema.json"))
+    if fixed:
+        findings.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n",
+                            encoding="utf-8")
+    return fixed
+
+
 def coverage_problems(findings: Path) -> list[str]:
     """Lines to print if the finished findings still fail the validator."""
     r = subprocess.run([sys.executable, "-X", "utf8", VALIDATOR, _rel(findings)],
@@ -457,12 +484,20 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         with open(envelope_path, "wb") as out:
             rc = runner(cmd, cwd=REPO_ROOT, stdout=out, env=env).returncode
         if rc != 0:
-            return rc
-
-        envelope = envelope_path.read_text(encoding="utf-8")
-        summary, structured = summarize(envelope)
-        if summary:
-            print(summary)
+            # E.g. the budget ran out after the findings were written: keep
+            # what was paid for.
+            if not _finished(findings, before):
+                print(f"ERROR: claude stopped (exit code {rc}, see {_rel(envelope_path)}) "
+                      "without findings.")
+                return rc
+            print(f"      WARNING: claude stopped early (exit code {rc}, see "
+                  f"{_rel(envelope_path)}), but had written its findings; reporting "
+                  "those. They may be incomplete.")
+            structured = None
+        else:
+            summary, structured = summarize(envelope_path.read_text(encoding="utf-8"))
+            if summary:
+                print(summary)
 
         # Claude sometimes doesn't write the findings file itself (e.g. its
         # gen_report call was blocked for approval); recover it from the
@@ -484,14 +519,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     print("[5/6] Validate findings report...", flush=True)
     # Safety net for issue #38: one non-standard verdict must not cost the
     # whole report.
-    try:
-        doc = json.loads(findings.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        doc = None      # validate_json reports it
-    fixed = repair_verdicts(doc, _verdicts(REPO_ROOT / "tests" / "findings_schema.json"))
+    fixed = repair_file(findings)
     if fixed:
-        findings.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n",
-                            encoding="utf-8")
         print(f"      Repaired {len(fixed)} evidence verdict(s) outside the "
               "schema (original text kept in the note):")
         for line in fixed:
@@ -510,7 +539,7 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
 
     print("")
     print(f"Done — open '{_rel(report)}' in a browser to triage findings.")
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

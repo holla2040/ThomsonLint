@@ -30,6 +30,8 @@ Rules every script here follows:
 from __future__ import annotations
 
 import json
+import os
+import re
 
 MARK_SUPP = "THOMSONLINT_SUPP "
 MARK_DRC = "THOMSONLINT_DRC "
@@ -101,8 +103,10 @@ def _tl_ctx():
     return E, app, out, mm, g, items, sch, brd
 def _tl_emit(mark, out, path):
     js = json.dumps(out)
-    # Output over 1 MiB is discarded whole by the server; go through a file.
-    if path and len(js) > 600000:
+    # Too much output is discarded whole by the server: nominally over 1 MiB,
+    # but 10,000 characters in a session that had run many scripts (measured
+    # 2026-12-15). Anything sizeable goes through a file.
+    if path and len(js) > 2000:
         with open(path, "w", encoding="utf-8") as f:
             f.write(js)
         js = json.dumps({"file": path, "bytes": len(js)})
@@ -367,11 +371,19 @@ def commands_script(commands: list[str], target: str = "active") -> str:
     return _fill(COMMANDS_SCRIPT, commands=list(commands), target=target)
 
 
+def _local_path(path: str) -> str:
+    """A path Fusion wrote to, as this side sees it: under WSL (legacy)
+    ``C:/x`` is ``/mnt/c/x``."""
+    if os.name != "nt" and re.match(r"[A-Za-z]:[\\/]", path):
+        return f"/mnt/{path[0].lower()}/" + path[3:].replace("\\", "/")
+    return path
+
+
 def parse_marked(message: str, mark: str) -> dict | None:
     """The payload of the last ``mark`` line in a script result message.
 
-    A payload of ``{"file": path}`` (output too large for stdout) is read from
-    that file. Returns None when there is no marked line or it is not JSON.
+    A payload of ``{"file": path}`` (more than stdout can be trusted with) is
+    read from that file. Returns None when there is no marked line or it is not JSON.
     """
     found = None
     for line in (message or "").splitlines():
@@ -382,7 +394,7 @@ def parse_marked(message: str, mark: str) -> dict | None:
     try:
         doc = json.loads(found)
         if isinstance(doc, dict) and set(doc) == {"file", "bytes"}:
-            with open(doc["file"], encoding="utf-8") as f:
+            with open(_local_path(doc["file"]), encoding="utf-8") as f:
                 doc = json.load(f)
     except (ValueError, OSError):
         return None

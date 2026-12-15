@@ -4,6 +4,7 @@ test-pad type (#44), and the ERC / DRC counts (#37).
 The rejected wordings are copied from real reviews of the Power design that
 broke the written rules."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -232,6 +233,9 @@ def test_each_guard_against_a_false_rejection(tmp_path):
 
 def test_placeholder_lists_agree():
     assert fx.PLACEHOLDERS == vf.PLACEHOLDERS
+    ulp = (ROOT / "tools" / "fusion-electronics-export.ulp").read_text(encoding="utf-8")
+    body = ulp[ulp.index("int IsPlaceholder("):ulp.index("// Guess differential interface")]
+    assert set(re.findall(r'v == "([^"]*)"', body)) == fx.PLACEHOLDERS
 
 
 def test_malformed_findings_are_reported_not_crashed(tmp_path):
@@ -299,6 +303,37 @@ def test_diode_kind_survives_a_terse_description():
 def test_test_pads_are_not_transformers():
     assert fx.classify_component("TP1", "Test pad") == "test_point"
     assert fx.classify_component("T1", "") == "transformer"
+    assert fx.classify_component("FB1", "") == "ferrite_bead"
+    assert fx.classify_component("F1", "") == "fuse"
+
+
+# Types a real export got wrong by first letter, and their like.
+TYPES = {"IC3": "IC", "U1": "IC", "LED1": "LED", "FB2": "ferrite_bead", "TP9": "test_point",
+         "CN1": "connector", "CON1": "connector", "TVS1": "TVS", "FID1": "fiducial",
+         "S2": "switch", "SW1": "switch", "C_IN1": "capacitor", "RN1": "resistor",
+         "JP1": "connector", "DBGSER": "other", "USB1": "other", "M+": "other", "-": "other",
+         "XTAL1": "crystal", "JST1": "connector", "JTAG1": "connector", "CONN1": "connector",
+         "RES1": "resistor", "CAP1": "capacitor", "COUT2": "capacitor", "RSENSE1": "resistor",
+         "LOUT1": "inductor", "CVCC1": "capacitor", "RFB2": "resistor", "DIODE1": "diode", "SP1": "other", "SH1": "other",
+         "D1": "diode", "ZD1": "other", "r5": "resistor"}
+
+
+def test_every_exporter_types_by_the_whole_prefix():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("kx", ROOT / "tools" / "kicad-export.py")
+    kx = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kx)
+    for ref, kind in TYPES.items():
+        assert fx.classify_component(ref, "") == kind, ref
+        assert kx.classify_component(ref) == kind, ref
+    # KiCad adds only its own prefixes; the ULP's table must list the same.
+    assert {k: v for k, v in kx.REF_TYPES.items() if k not in ("MH", "ANT", "AE")} == fx.REF_TYPES
+    ulp = (ROOT / "tools" / "fusion-electronics-export.ulp").read_text(encoding="utf-8")
+    table = ulp[ulp.index("string PrefixType("):ulp.index("string ClassifyComponent(")]
+    found = {}
+    for cond, kind in re.findall(r'if \((.*?)\) return "(\w+)";', table):
+        found.update({p: kind for p in re.findall(r'p == "(\w+)"', cond)})
+    assert found == fx.REF_TYPES
 
 
 def _drc(states, **over):

@@ -3,8 +3,9 @@
 ``exports/<design>/`` always holds the latest run. ``history/<stamp>/`` holds a
 copy of every run: exports, images, previews, the findings file and the HTML
 report, usable without touching any other run's files. Datasheet PDFs are not
-copied: one copy in the export folder serves every run, nothing here deletes
-it, and the copied findings keep pointing at it. The capture (``fusion_export.py``) takes the
+copied: the one copy, in ``exports/_shared/datasheets/`` or the export folder,
+serves every run, nothing here deletes it, and the copied findings keep
+pointing at it. The capture (``fusion_export.py``) takes the
 copy at its start (to keep the previous run) and its end; ``gen_report.py``
 takes it again once the report is written, so the run's copy is complete.
 

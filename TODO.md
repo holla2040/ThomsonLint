@@ -231,7 +231,7 @@ Friction points observed during a real review run (Comet board, May 2026). Each 
 
 -   `[ ]` Investigate why Claude Code's `Read` tool reports `pdftoppm is not installed` even when `/usr/bin/pdftoppm` is on PATH (poppler-utils 22.02.0 installed). A session restart may be sufficient; if not, the harness is checking a hardcoded path or a different PATH context.
 -   **Why it matters:** without PDF rendering, the reviewer falls back to `pdftotext`, which loses datasheet figures — package pinout drawings, application circuits, recommended layouts. Pin-assignment and recommended-layout checks degrade to guessing from manufacturer convention.
--   **Acceptance:** `Read` on `exports/Boost - MT3608 - SOT23-6 - C84817.pdf` with `pages: "1-3"` returns rendered images.
+-   **Acceptance:** `Read` on `exports/_shared/datasheets/Boost - MT3608 - SOT23-6 - C84817.pdf` with `pages: "1-3"` returns rendered images.
 
 ### 7.2 review_instructions.txt exceeds Read 256KB limit
 

@@ -11,7 +11,8 @@ Checks performed:
 2. Source-document coverage: every PDF, schematic/board/stackup JSON export, and
    layer-image / silkscreen / schematic-sheet PNG (or JPG) in the findings
    file's directory must be cited in at least one finding's evidence[].source.
-   Uncited inputs are reported as gaps.
+   Uncited inputs are reported as gaps. So is a shared datasheet
+   (exports/_shared/datasheets/, issue #47) for a part this design places.
 3. source_documents[] consistency: every declared source_documents entry must
    appear in some evidence.source; every evidence.source that names a file
    should appear in source_documents (warning, not hard failure).
@@ -34,6 +35,10 @@ import os
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import shared_files  # noqa: E402
+from shared_files import PLACEHOLDERS  # noqa: E402
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -98,6 +103,8 @@ def list_design_inputs(findings_dir: Path):
         if not child.is_file():
             continue
         name = child.name
+        if name.lower().endswith(".pdf") and shared_files.is_web_page(child):
+            continue        # check_web_pages reports it
         if any(name.lower().endswith(suf) for suf in DESIGN_INPUT_SUFFIXES):
             inputs.append(child)
     return inputs
@@ -136,6 +143,7 @@ def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
     """Every PDF / sch / brd export in findings_dir must be cited, except, in a
     partial review, the inputs outside its ``review_scope``."""
     inputs = list_design_inputs(findings_dir)
+    inputs += shared_files.shared_datasheets(findings_dir, load_components(findings_dir).values())
     if not inputs:
         warnings.append(f"No design inputs (PDF / sch+brd+stack JSON / layer images) found in {findings_dir} — nothing to cross-reference.")
         return [], []
@@ -168,6 +176,32 @@ def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
             "add an Informational verified_checks entry stating why it is not in scope."
         )
     return cited, uncited
+
+
+def check_web_pages(findings, findings_dir: Path, hard_errors, warnings):
+    """A ".pdf" that is a saved error page is not evidence for any figure."""
+    shared = shared_files.shared_dir(findings_dir)
+    real = {p.name.lower() for d in (findings_dir, shared / shared_files.DATASHEETS if shared
+                                     else findings_dir) for p in shared_files._pdfs(d)}
+    seen = set()
+    folders = [findings_dir] + ([shared / shared_files.DATASHEETS] if shared else [])
+    for path in (p for d in folders if d.is_dir() for p in sorted(d.iterdir())
+                 if p.is_file() and p.suffix.lower() == ".pdf" and shared_files.is_web_page(p)):
+        if path.name.lower() in seen:
+            continue
+        seen.add(path.name.lower())
+        if path.name.lower() in real:
+            continue        # the same datasheet, fetched properly, is in the other folder
+        used = [ctx for ctx, f in iter_findings(findings) for ev in f.get("evidence") or []
+                if cites(ev.get("source") or "", path.name)
+                and ev.get("verdict") not in (None, "unverified")]
+        text = (f"{path.name} is a web page saved by a failed download, not a PDF. Fetch it again "
+                "from another source, over the same file")
+        if used:
+            hard_errors.append(f"{text}, or mark the {len(used)} evidence row(s) that cite it "
+                               "'unverified'.")
+        elif path.parent == findings_dir:
+            warnings.append(f"{text}; it counts as a datasheet that is not available.")
 
 
 def check_source_documents_consistency(findings, warnings):
@@ -247,8 +281,6 @@ DATASHEET_FILE_ACTION = re.compile(
     r"^(?:\d+[.)] )?(?:[Pp]lease )?(?i:download|fetch|obtain|rename|add|save|provide)(?: or \w+)? "
     rf"(?:(?:the|a|an) )?{_NAME}(?i:datasheets?)(?= (?:and|for|from|in|as|so|to)\b|[.,;:]|$)")
 
-# Attribute values that mean "nothing here".
-PLACEHOLDERS = {"", "none", "null", "n/a", "na", "tbd", "tbc", "?", "-", "unknown"}
 
 _STATED = (r"(?:annotated|captured|specified|given|stated|documented|shown|listed"
            r"|named|identified|recorded|provided)")
@@ -364,7 +396,7 @@ def check_part_data_rules(findings, findings_dir: Path, hard_errors):
                         if subject == "fuse rating" and not re.search(r"\d", value):
                             continue
                         if value.lower() not in PLACEHOLDERS and re.fullmatch(
-                                attr_names, re.sub(r"[\s-]+", "_", k.strip()), re.I):
+                                attr_names, re.sub(r"[\s\-#.]+", "_", k).strip("_"), re.I):
                             held.append((ref, k, value))
                             break
                 # Every part the sentence names must have it: in "C5 and C6:
@@ -433,6 +465,8 @@ def main(argv=None):
     schema_validate(findings, hard_errors)
     schema_ok = not hard_errors
     cited_inputs, uncited_inputs = check_input_coverage(findings, findings_dir, hard_errors, warnings)
+    if schema_ok:
+        check_web_pages(findings, findings_dir, hard_errors, warnings)
     check_source_documents_consistency(findings, warnings)
     check_field_completeness(findings, hard_errors, warnings)
     if schema_ok:

@@ -372,6 +372,17 @@ def test_run_review_prints_problems_left_and_still_reports(tmp_path, monkeypatch
     assert (tmp_path / "exports" / "demo-review.html").is_file()
 
 
+def test_findings_written_before_an_early_stop_are_reported(tmp_path, monkeypatch, capsys):
+    # temp's review hit its budget just after writing its findings.
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"subtype": "error_max_budget_usd"}, rc=1,
+                          write_findings=_sample_findings())
+    assert rc == 1 and "stopped early" in capsys.readouterr().out
+    assert (tmp_path / "exports" / "demo-review.html").is_file()
+    # Findings from an earlier run are not this run's.
+    rc, _ = _run_pipeline(tmp_path / "b", monkeypatch, {}, rc=1, existing=_sample_findings())
+    assert rc == 1 and not (tmp_path / "b" / "exports" / "demo-review.html").exists()
+
+
 def test_reviewer_may_run_the_validator():
     # Issue #38: without these the headless reviewer can't check its findings.
     assert "Bash(python tools/validate_findings.py:*)" in run_review.ALLOWED_TOOLS

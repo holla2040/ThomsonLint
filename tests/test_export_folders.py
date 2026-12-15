@@ -46,7 +46,7 @@ def test_design_key(name, key):
 
 # ---------------------------------------------------------------------------
 # History (#24): the folder is the latest run; history/<stamp>/ a copy of every
-# run, except the datasheet PDFs, which stay only in the export folder
+# run, except the datasheet PDFs
 # ---------------------------------------------------------------------------
 
 def _touch(p: Path, text="x"):

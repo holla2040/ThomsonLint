@@ -304,38 +304,49 @@ def guess_voltage(name):
     return ""
 
 
+# Same table as fusion_export.py and fusion-electronics-export.ulp, plus the
+# KiCad-only prefixes: change all three.
+REF_TYPES = {
+    "U": "IC", "IC": "IC", "C": "capacitor", "R": "resistor", "L": "inductor",
+    "Q": "transistor", "J": "connector", "CN": "connector", "CON": "connector",
+    "X": "crystal", "Y": "crystal", "F": "fuse", "FB": "ferrite_bead", "T": "transformer",
+    "TP": "test_point", "K": "relay", "S": "switch", "SW": "switch", "BT": "battery",
+    "CONN": "connector", "JST": "connector", "JTAG": "connector", "XTAL": "crystal",
+    "RES": "resistor", "CAP": "capacitor",
+    "CIN": "capacitor", "COUT": "capacitor", "CBULK": "capacitor", "CBOOT": "capacitor",
+    "CBYP": "capacitor", "RSENSE": "resistor", "RSH": "resistor", "RSHUNT": "resistor",
+    "LOUT": "inductor",
+    "CVCC": "capacitor", "CVDD": "capacitor", "CDEC": "capacitor", "CVIN": "capacitor",
+    "CSS": "capacitor", "CFF": "capacitor", "RFB": "resistor", "RPU": "resistor",
+    "RPD": "resistor",
+    "MH": "mounting_hole", "ANT": "antenna", "AE": "antenna",
+    "LED": "LED", "TVS": "TVS", "FID": "fiducial",
+}
+
+
 def classify_component(ref, desc=""):
+    """Type from the whole letter prefix of the reference (TP1 is no
+    transformer, DBGSER no diode)."""
     if not ref:
         return "unknown"
-    # Multi-char prefixes first
-    if ref[:2] == 'FB': return "ferrite_bead"
-    if ref[:2] == 'TP': return "test_point"
-    if ref[:2] == 'SW': return "switch"
-    if ref[:2] == 'BT': return "battery"
-    if ref[:2] == 'MH': return "mounting_hole"
-    if ref[:3] == 'ANT' or ref[:2] == 'AE': return "antenna"
-    upper_desc = desc.upper() if desc else ""
+    prefix = re.match(r"[A-Za-z]*", ref).group().upper()
+    # Prefixes a description can't overrule
+    if prefix in ("FB", "TP", "SW", "BT", "MH", "ANT", "AE", "FID"):
+        return REF_TYPES[prefix]
+    upper = desc.upper() if desc else ""
     for kw in ('MCU', 'MICROCONTROLLER', 'MODULE', 'FPGA', 'TRANSCEIVER'):
-        if kw in upper_desc:
+        if kw in upper:
             return "IC"
-    first = ref[0]
-    if first == 'H' and ref[1:].isdigit(): return "mounting_hole"
-    if first == 'U': return "IC"
-    if first == 'C': return "capacitor"
-    if first == 'R': return "resistor"
-    if first == 'L': return "inductor"
-    if first == 'D':
-        upper = desc.upper() if desc else ""
+    if prefix == 'H' and ref[1:].isdigit(): return "mounting_hole"
+    if prefix in REF_TYPES:
+        return REF_TYPES[prefix]
+    if prefix == 'DIODE' or (prefix[:1] == 'D' and len(prefix) <= 2):
         if 'LED' in upper: return "LED"
         if 'TVS' in upper or 'ESD' in upper: return "TVS"
         if 'ZENER' in upper: return "zener"
         return "diode"
-    if first == 'Q': return "transistor"
-    if first == 'J': return "connector"
-    if first in ('X', 'Y'): return "crystal"
-    if first == 'F': return "fuse"
-    if first == 'T': return "transformer"
-    if first == 'K': return "relay"
+    if len(prefix) == 2 and prefix[0] != 'S':       # SP1, SH1: no switch
+        return REF_TYPES.get(prefix[0], "other")
     return "other"
 
 
@@ -502,6 +513,8 @@ def parse_schematic(sch_path, project_dir=None, project_name=""):
 
                         value = get_property(node, 'Value')
                         footprint = get_property(node, 'Footprint')
+                        # Per symbol in KiCad, so always the placed part's own: no
+                        # DESC_VAR or library headline to choose from (cf. Fusion).
                         description = get_property(node, 'Description')
                         populate = True
                         if dnp == 'yes':
@@ -1196,8 +1209,8 @@ def _extract_board_properties(sexpr):
 def compute_decoupling_proximity(footprints, ic_refs=None):
     """Compute pad-to-pad distances from IC power pins to nearest decoupling cap.
 
-    ic_refs: refs classified as IC in the schematic; without it, refs
-    starting with 'U' count as ICs.
+    ic_refs: refs classified as IC in the schematic; without it, the
+    reference prefix decides (U, IC).
     """
     results = []
     # Build net -> pads lookup from footprint data
@@ -1210,9 +1223,10 @@ def compute_decoupling_proximity(footprints, ic_refs=None):
             net_name = pad['net_name']
             if not net_name or not is_power_net(net_name) or is_ground_net(net_name):
                 continue
-            if ref and (ref in ic_refs if ic_refs is not None else ref[0] == 'U'):
+            if ref and (ref in ic_refs if ic_refs is not None
+                        else classify_component(ref) == 'IC'):
                 net_ic_pads[net_name].append((ref, pad['name'], pad['x_mm'], pad['y_mm']))
-            elif ref and ref[0] == 'C':
+            elif ref and classify_component(ref) == 'capacitor':
                 net_cap_pads[net_name].append((ref, pad['name'], pad['x_mm'], pad['y_mm']))
 
     for net_name in net_ic_pads:
@@ -1395,7 +1409,7 @@ def compute_signal_stats(segments, vias, nets):
 
 # Parts whose pins carry no logic level (KiCad's standard symbols give
 # antennas and mounting holes an "input" pin).
-NON_SIGNAL_TYPES = ('mounting_hole', 'antenna', 'test_point', 'non_electrical')
+NON_SIGNAL_TYPES = ('mounting_hole', 'antenna', 'test_point', 'fiducial', 'non_electrical')
 
 
 def build_schematic_json(project_name, components, lib_pin_types, net_class_map,

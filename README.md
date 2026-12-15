@@ -114,7 +114,7 @@ The repository is organized as follows:
 -   [tools/fusion-electronics-images.ulp](./tools/fusion-electronics-images.ulp): ULP that renders the schematic sheets and per-layer board images as high-resolution PNGs (300 DPI schematic / 1200 DPI board defaults). Run from each editor.
 -   [tools/kicad-export.py](./tools/kicad-export.py): Standalone Python script to export KiCad 9 / 10 designs for review.
 -   [tools/yt-transcript.py](./tools/yt-transcript.py): Pulls a YouTube video transcript (via yt-dlp) with creator metadata in the header, as raw material for knowledge-base additions. See [CLAUDE.md](./CLAUDE.md) "Ingesting YouTube Content" — KB additions derived from a video must credit the creator (their homepage info feeds the `**Source:**` line).
--   [tools/validate_findings.py](./tools/validate_findings.py): Coverage validator — schema-checks the findings JSON, lists every input in `exports/` not cited in any `evidence[].source`, flags missing required fields, and rejects issues about a datasheet file or claiming a fuse rating or part number is missing when the part's attributes hold it. Mandatory gate before generating the HTML report.
+-   [tools/validate_findings.py](./tools/validate_findings.py): Coverage validator — schema-checks the findings JSON, lists every input in the design's folder, and every shared datasheet for a part it places, not cited in any `evidence[].source`, flags missing required fields, and rejects issues about a datasheet file or claiming a fuse rating or part number is missing when the part's attributes hold it. Mandatory gate before generating the HTML report.
 -   [tools/gen_report.py](./tools/gen_report.py): Generates the self-contained HTML review report from findings JSON; embeds image evidence as inline thumbnails.
 -   [tools/fusion_bridge.py](./tools/fusion_bridge.py) / [tools/fusion_export.py](./tools/fusion_export.py): Live capture from a running Fusion session (see [Reading from Fusion Electronics](#reading-from-fusion-electronics)).
 -   [tools/run_review.py](./tools/run_review.py): Non-interactive review pipeline ([run_review.sh](./run_review.sh) is the original bash version).
@@ -139,7 +139,12 @@ Framework knowledge (loaded by the AI per Step 1 of [REVIEWER_INSTRUCTIONS.md](.
 -   [examples/examples.json](./examples/examples.json) — worked examples mapped to rules
 -   [docs/AI_Hardware_Design_Review_KnowledgeBase.md](./docs/AI_Hardware_Design_Review_KnowledgeBase.md) — explanations and appendices
 
-Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`) and `tools/kicad-export.py` create it, named after the design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`), so reviews of different designs never mix and nothing needs deleting between them. The export folder always holds the **latest run**. `exports/<design>/history/<timestamp>/` holds a **copy of each run** — exports, images, previews, findings and report: its report shows that run's images and version, never another run's. Datasheet PDFs are not copied; the one copy in the export folder serves every run, so keep PDFs there even if the latest design no longer uses them. The capture copies its files there when it finishes and `tools/gen_report.py` adds the findings and report; a new capture also re-checks that the previous run is copied before replacing its files (datasheets you added stay put). `<timestamp>` is when the run was captured: the latest `export_date` in its export JSONs (`YYYYMMDD-HHMM00`). Every export JSON and the findings file carry that `export_date` key in the same format (the DRC export's older `generated` and the findings' `review_date` remain for existing readers). Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
+Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`) and `tools/kicad-export.py` create it, named after the design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`), so reviews of different designs never mix and nothing needs deleting between them. The export folder always holds the **latest run**. `exports/<design>/history/<timestamp>/` holds a **copy of each run** — exports, images, previews, findings and report: its report shows that run's images and version, never another run's. Datasheet PDFs are not copied into it. The capture copies its files there when it finishes and `tools/gen_report.py` adds the findings and report; a new capture also re-checks that the previous run is copied before replacing its files (datasheets you added stay put). `<timestamp>` is when the run was captured: the latest `export_date` in its export JSONs (`YYYYMMDD-HHMM00`). Every export JSON and the findings file carry that `export_date` key in the same format (the DRC export's older `generated` and the findings' `review_date` remain for existing readers). Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
+
+**Files shared by all designs** live in `exports/_shared/`:
+
+-   `datasheets/` — one copy of each datasheet, keyed by the part number in its name (`<DeviceType> - <PartNumber> - <Package> - <LCSC>.pdf`). Reviews look here first and save what they fetch here. Two LCSC numbers for one part number count as two parts. The same datasheet in a design's own folder takes precedence for that design. To move datasheets you already have: `python tools/shared_files.py` lists what would move, `--apply` moves it. Nothing is overwritten, and other PDFs (stackups, pinouts) stay with their design. Older findings files still name the old location, and where two designs had the same file under different names, one of the names; re-validating such a file may ask for the citation again.
+-   `copper.json` — copper weights for live Fusion captures (the manual ULPs and the KiCad exporter don't read it), e.g. `{"default_oz": 1, "layers": {"Top": 2, "Route2": 4}}`. A `copper.json` in a design's own folder overrides it layer by layer. Each layer takes the first weight found: the design's layer entry, the design's `default_oz`, the shared layer entry, the shared `default_oz`. So leave `default_oz` out of a design's file if the other layers should come from the shared one.
 
 Design data (in the export folder):
 
@@ -149,9 +154,9 @@ Design data (in the export folder):
 -   `<project>-img-sch-p<N>.png` — one PNG per schematic sheet at 300 DPI (Fusion `fusion-electronics-images.ulp`)
 -   `<project>-img-silk-top.png`, `<project>-img-silk-bot.png` — silkscreen renders at 1200 DPI
 -   `<project>-img-cu-L<num>-<name>.png` — per-copper-layer renders at 1200 DPI (traces + filled pours + airwires + restrict zones)
--   `*.pdf` / `*.PDF` — datasheets for critical ICs (power converters, MCUs, transceivers), plus any stackup or pinout PDFs
+-   `*.pdf` / `*.PDF` — stackup or pinout PDFs for this design, and any datasheet that should override the shared one
 
-Every input above is hard-gated by [validate_findings.py](./tools/validate_findings.py): any file present but not cited in some `evidence[].source` causes review failure. The case-insensitive match also catches uppercase `.PDF` / `.PNG`.
+Every input above is hard-gated by [validate_findings.py](./tools/validate_findings.py): any file present but not cited in some `evidence[].source` causes review failure, and so does an uncited shared datasheet for a part the design places. The case-insensitive match also catches uppercase `.PDF` / `.PNG`.
 
 ### Driver path (tested)
 
@@ -352,7 +357,7 @@ See [KiCad_Review_Guide.md](docs/KiCad_Review_Guide.md) for full details on the 
 
 ### Step 2: Add Datasheets and Supporting Files
 
-Place any datasheets or other reference documents into the design's folder alongside the exports (`exports/<design>/` for live capture and KiCad; the flat `exports/` for the manual ULP path, as in this example):
+Put datasheets in `exports/_shared/datasheets/`, where every design finds them, named `<DeviceType> - <PartNumber> - <Package> - <LCSC>.pdf` (e.g. `Buck - TPS54302 - SOT-23-6 - NA.pdf`; `NA` if you have no LCSC number). Reviews also fetch missing ones there. Other reference documents, such as a stackup or a connector pinout, go in the design's folder alongside the exports (`exports/<design>/` for live capture and KiCad; the flat `exports/` for the manual ULP path, as in this example):
 
 ```
 exports/
@@ -366,7 +371,6 @@ exports/
   Pendant_2_I_O_Board-img-cu-L2-GND.png
   Pendant_2_I_O_Board-img-cu-L303-POWER.png
   Pendant_2_I_O_Board-img-cu-L304-Bottom.png
-  TPS54302_datasheet.pdf
   connector_pinout.pdf
 ```
 
@@ -389,7 +393,7 @@ Then start the review using the project skill:
 
 Claude Code will:
 1. Read [REVIEWER_INSTRUCTIONS.md](./docs/REVIEWER_INSTRUCTIONS.md) (the reviewer procedure) and, per its Step 1, the framework knowledge base — [ontology.json](./ontology/ontology.json), [examples.json](./examples/examples.json), and [AI_Hardware_Design_Review_KnowledgeBase.md](./docs/AI_Hardware_Design_Review_KnowledgeBase.md).
-2. Read the `-sch.json`, `-brd.json`, and `-stack.json` exports, the layer/silk/schematic PNGs, plus any datasheet PDFs from `exports/`
+2. Read the `-sch.json`, `-brd.json`, and `-stack.json` exports, the layer/silk/schematic PNGs, plus the datasheet PDFs
 3. Perform a pre-review assessment and ask for any missing information (datasheets, stackup details, etc.)
 4. Run through all applicable rules and report issues with specific `rule_id` citations, recording datasheet verifications in `verified_checks[]` and design-wide analyses in `cross_checks[]`
 5. Write findings to `exports/<project>-findings.json`, run [validate_findings.py](./tools/validate_findings.py) (mandatory coverage gate), and produce `exports/<project>-review.html` via [gen_report.py](./tools/gen_report.py) (see [Outputs](#outputs))

@@ -42,7 +42,7 @@
         "type": "object",
         "required": ["path", "kind"],
         "properties": {
-          "path": { "type": "string", "description": "Path relative to repo root, e.g., exports/Boost - MT3608 - SOT23-6 - C84817.pdf" },
+          "path": { "type": "string", "description": "Path relative to repo root, e.g., exports/_shared/datasheets/Boost - MT3608 - SOT23-6 - C84817.pdf" },
           "kind": { "type": "string", "enum": ["datasheet", "schematic_export", "board_export", "stackup", "image", "other"] },
           "label": { "type": "string", "description": "Short label for citation, e.g., 'MT3608 datasheet'." }
         },

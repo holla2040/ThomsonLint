@@ -17,13 +17,15 @@
 #  1. Auto-detects project name from any exports/*-thomson-export-sch.json file
 #  2. gen_context.sh > review_instructions.txt — regenerates the knowledge base prompt (as required by CLAUDE.md pre-commit rule)
 #  3. claude --print in non-interactive mode, with:
-#    - --allowedTools "Read,Write,WebSearch,WebFetch,Bash(curl:*),Bash(wget:*)" — Claude reads the schematic/board exports, writes findings to `exports/`, web-searches and fetches missing datasheets, and uses curl/wget to persist downloaded datasheet PDFs alongside the design files.
+#    - --allowedTools "Read,Write,WebSearch,WebFetch,Bash(curl:*),Bash(wget:*),Bash(python3 tools/validate_findings.py:*)" — Claude reads the schematic/board exports, writes findings to `exports/`, web-searches and fetches missing datasheets, uses curl/wget to save datasheet PDFs in exports/_shared/datasheets/, and runs the validator on its own findings.
 #    - --output-format json — structured JSON envelope for reliable parsing
 #    - --json-schema $(cat tests/findings_schema.json) — constrains output to exactly the findings schema
 #    - --no-session-persistence — no session saved to disk (clean for automation)
 #    - --max-budget-usd 10 — hard spend cap per run
 #  4. jq -r '.result' — extracts Claude's response from the CLI JSON envelope
-#  5. python3 validate_json.py — validates against schema
+#  5. Repairs evidence verdicts outside the schema's list (run_review.py's repair_file), then
+#     python3 validate_json.py --only <these findings> — validates against schema; then tools/validate_findings.py lists
+#     what the reviewer left unfixed (a warning: the review is kept)
 #  6. python3 tools/gen_report.py — generates the HTML report
 #
 #  Tunable via environment variables:
@@ -37,7 +39,7 @@
 #  └────────────────────┴─────────────────┴────────────────────────────────────────┘
 #
 #  Example with overrides:
-#  THOMSONLINT_MODEL=claude-sonnet-4-6 THOMSONLINT_BUDGET=15 ./run_review.sh
+#  THOMSONLINT_MODEL=sonnet THOMSONLINT_BUDGET=15 ./run_review.sh
 
 set -euo pipefail
 
@@ -99,23 +101,43 @@ echo "      Budget  : \$${MAX_BUDGET}"
 # ── 3. Run AI review ─────────────────────────────────────────────────────────
 echo "[3/5] Running AI review (this may take a few minutes)..."
 
+# Findings left from an earlier run must not pass for this run's. They are put
+# back if this run writes none.
+if [ -e "${FINDINGS}" ]; then mv -f "${FINDINGS}" "${FINDINGS}.previous"; fi
+
 PROMPT="Follow the instructions in review_instructions.txt exactly. \
 Read and analyse exports/${PROJECT}-thomson-export-sch.json \
 and exports/${PROJECT}-thomson-export-brd.json. \
+Save datasheets in exports/_shared/datasheets/. \
+Write the findings to ${FINDINGS} and run 'python3 tools/validate_findings.py ${FINDINGS}'; \
+fix every problem it reports and re-run it until it passes. \
 Output a JSON object matching tests/findings_schema.json. \
 Set project_name to '${PROJECT}' and review_date to '${REVIEW_DATE}'."
 
+RC=0
 claude --print "${PROMPT}" \
-    --allowedTools "Read,Write,WebSearch,WebFetch,Bash(curl:*),Bash(wget:*)" \
+    --allowedTools "Read,Write,WebSearch,WebFetch,Bash(curl:*),Bash(wget:*),Bash(python3 tools/validate_findings.py:*)" \
     --model "${MODEL}" \
     --output-format json \
     --json-schema "$(cat tests/findings_schema.json)" \
     --no-session-persistence \
     --max-budget-usd "${MAX_BUDGET}" \
-    > exports/.claude.output
+    > exports/.claude.output || RC=$?
 
-# Generate a summary of findings on the console.
-jq -r 'if .result then .result else (. | tostring) end' exports/.claude.output
+if [ "${RC}" -ne 0 ]; then
+    # E.g. the budget ran out. Keep findings that were already written.
+    if ! jq -e 'type == "object"' "${FINDINGS}" > /dev/null 2>&1; then
+        rm -f "${FINDINGS}"
+        if [ -e "${FINDINGS}.previous" ]; then mv -f "${FINDINGS}.previous" "${FINDINGS}"; fi
+        echo "ERROR: claude stopped (exit code ${RC}, see exports/.claude.output) without findings."
+        exit "${RC}"
+    fi
+    echo "      WARNING: claude stopped early (exit code ${RC}, see exports/.claude.output), but had"
+    echo "      written its findings; reporting those. They may be incomplete."
+else
+    # Generate a summary of findings on the console.
+    jq -r 'if .result then .result else (. | tostring) end' exports/.claude.output
+fi
 
 # Sometimes Claude doesn't generate the output! So do it ourselves from the raw output
 # Fix for:
@@ -126,11 +148,25 @@ jq -r 'if .result then .result else (. | tostring) end' exports/.claude.output
 [ ! -e "${FINDINGS}" ] && \
     jq -r '.structured_output' < exports/.claude.output > "${FINDINGS}"
 
+if ! jq -e 'type == "object"' "${FINDINGS}" > /dev/null 2>&1; then
+    rm -f "${FINDINGS}"
+    if [ -e "${FINDINGS}.previous" ]; then mv -f "${FINDINGS}.previous" "${FINDINGS}"; fi
+    echo "ERROR: the reviewer produced no findings; nothing was reported."
+    exit 1
+fi
+rm -f "${FINDINGS}.previous"
 echo "      Findings : ${FINDINGS}"
 
-# ── 4. Validate all JSON files ───────────────────────────────────────────────
+# ── 4. Validate these findings (not every design's) ──────────────────────────
 echo "[4/5] Validate findings report..."
-python3 validate_json.py
+# One non-standard verdict must not cost the whole report.
+python3 -c 'import sys; sys.path.insert(0, "tools"); import run_review
+for line in run_review.repair_file(run_review.Path(sys.argv[1])): print("      Repaired " + line)' "${FINDINGS}"
+python3 validate_json.py --only "${FINDINGS}"
+if ! COVERAGE="$(python3 tools/validate_findings.py "${FINDINGS}" 2>&1)"; then
+    echo "      WARNING: the validator rejects these findings; treat them with care:"
+    grep '^  X ' <<< "${COVERAGE}" || tail -n 1 <<< "${COVERAGE}"
+fi
 
 # ── 5. Generate HTML report ──────────────────────────────────────────────────
 echo "[5/5] Generating HTML report..."
@@ -138,3 +174,4 @@ python3 tools/gen_report.py "${FINDINGS}" --output exports/
 
 echo ""
 echo "Done — open '${REPORT}' in a browser to triage findings."
+exit "${RC}"

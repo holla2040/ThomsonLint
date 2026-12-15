@@ -272,3 +272,30 @@ def test_every_net_exports_its_trace_segments():
     nine = next(s for s in doc["signals"] if s["name"] == "9V0")
     widths = {g["width_mm"] for g in nine["trace_segments"]}
     assert {0.254, 1.651} <= widths          # a 1.651 mm rail with 0.254 mm necks
+
+
+def test_decoupling_finds_ics_by_their_whole_prefix():
+    """Parts named IC1... had no decoupling rows, and CN1 could pass for a capacitor."""
+    replay = Replay("board")
+    pages = replay.pages["board"]["Element"]
+    for page in pages.values():
+        for row in page["items"]:
+            row["name"] = {"U1": "IC1", "C1": "CN1"}.get(row["name"], row["name"])
+    doc, _ = fx.Exporter(replay).gather_board()
+    rows = doc["analysis"]["decoupling_proximity"]
+    before = saved("brd")["analysis"]["decoupling_proximity"]
+    assert "IC1" in {r["ic_ref"] for r in rows}
+    assert {r["ic_ref"] for r in rows} == {r["ic_ref"].replace("U1", "IC1") for r in before}
+    assert "CN1" not in {r["cap_ref"] for r in rows}
+
+
+def test_kicad_decoupling_goes_by_prefix_too():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "kx", Path(__file__).resolve().parents[1] / "tools" / "kicad-export.py")
+    kx = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kx)
+    parts = [{"ref": r, "pads": [{"name": "1", "net_name": "+5V", "x_mm": x, "y_mm": 0}]}
+             for r, x in (("IC1", 0), ("CN1", 1), ("C1", 5))]
+    rows = kx.compute_decoupling_proximity(parts)
+    assert [(r["ic_ref"], r["cap_ref"], r["distance_mm"]) for r in rows] == [("IC1", "C1", 5.0)]
