@@ -23,6 +23,8 @@ conversation.txt
 # Fusion Electronics exports
 exports/*
 !exports/.gitkeep
+# Attached to a pull request, not committed
+thomsonlint-proof.json
 
 # KiCad local settings
 kicad/*

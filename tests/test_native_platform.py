@@ -249,16 +249,156 @@ def test_find_claude_rejects_batch_shim(monkeypatch):
 
 
 def test_summarize_never_dumps_json():
-    assert run_review.summarize('{"result": "hi"}')[0] == "hi"
-    assert run_review.summarize('{"result": "", "x": 1}')[0] == ""
+    assert run_review.summarize({"result": "hi"})[0] == "hi"
+    assert run_review.summarize({"result": "", "x": 1})[0] == ""
     # A null result used to print the whole envelope (issue #33).
-    assert run_review.summarize('{"result": null, "x": 1}')[0] == ""
+    assert run_review.summarize({"result": None, "x": 1})[0] == ""
     # So did a result that is the findings JSON itself.
-    assert run_review.summarize('{"result": "{\\"issues\\": []}"}')[0] == ""
-    s = run_review.summarize('{"result": "Review complete.", "total_cost_usd": 4.5,'
-                             ' "num_turns": 37, "duration_ms": 600000}')[0]
+    assert run_review.summarize({"result": '{"issues": []}'})[0] == ""
+    s = run_review.summarize({"result": "Review complete.", "total_cost_usd": 4.5,
+                              "num_turns": 37, "duration_ms": 600000})[0]
     assert s == "Review complete.\n      Claude   : cost $4.50, 37 turns, 10.0 min"
-    assert run_review.summarize('{"structured_output": {"a": 1}}')[1] == {"a": 1}
+    assert run_review.summarize({"structured_output": {"a": 1}})[1] == {"a": 1}
+
+
+# Envelopes the CLI really wrote, cut to the fields that matter: the budget one
+# is from issue #48, the other two from runs without a login and without network.
+BUDGET_STOP = {
+    "type": "result", "subtype": "error_max_budget_usd", "is_error": True,
+    "terminal_reason": "budget_exhausted", "stop_reason": "tool_use",
+    "errors": ["Reached maximum budget ($10)"], "total_cost_usd": 11.093664,
+    "num_turns": 47, "duration_ms": 766530,
+    "modelUsage": {"claude-opus-4-7": {"costUSD": 10.936059},
+                   "claude-haiku-4-5-20251001": {"costUSD": 0.157605}}}
+NO_LOGIN = {
+    "type": "result", "subtype": "success", "is_error": True,
+    "terminal_reason": "api_error", "api_error_status": None, "api_error": "no_credential",
+    "result": "Not logged in \u00b7 Please run /login", "total_cost_usd": 0,
+    "num_turns": 1, "duration_ms": 36, "modelUsage": {}}
+NO_NETWORK = dict(NO_LOGIN, api_error="connection_failed",
+                  result="API Error: Connection refused \u2014 a firewall or proxy may be "
+                         "blocking it (ECONNREFUSED)")
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_a_budget_stop_says_so(tmp_path, monkeypatch, capsys, written):
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, BUDGET_STOP, rc=1,
+                          write_findings=_sample_findings() if written else None,
+                          overrides={"THOMSONLINT_BUDGET": "12"})
+    out = capsys.readouterr().out
+    assert rc == 1
+    last = next(ln for ln in out.splitlines() if "claude stopped early" in ln)
+    assert "the review's budget of $12 ran out (error_max_budget_usd)" in last
+    assert "set THOMSONLINT_BUDGET to a higher amount" in last
+    assert "exports/.claude.output (exit code 1)" in last
+    assert ("reporting those" in last) is written
+    assert ("nothing was reported" in last) is not written
+    assert "cost $11.09, 47 turns, 12.8 min, stopped early" in out
+
+
+@pytest.mark.parametrize("envelope", [NO_LOGIN, NO_NETWORK])
+def test_an_api_error_is_said_once_in_its_own_words(tmp_path, monkeypatch, capsys, envelope):
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, envelope, rc=1)
+    out = capsys.readouterr().out
+    assert rc == 1 and out.count(envelope["result"]) == 1
+    assert f"ERROR: claude stopped early: {envelope['result']} (api_error)." in out
+    assert "BUDGET" not in out and "success" not in out
+
+
+def test_stop_reason():
+    def why(**doc):
+        return run_review.stop_reason(doc, "10")
+    assert why(subtype="success", is_error=False, terminal_reason="completed") is None
+    assert why() is None and run_review.stop_reason([1], "10") is None
+    # The subtype is missing or uninformative: the terminal reason still counts.
+    assert "budget of $10 ran out" in why(terminal_reason="budget_exhausted")
+    assert "THOMSONLINT_BUDGET" in why(subtype="error_during_execution",
+                                       terminal_reason="budget_exhausted")
+    assert why(subtype="success", terminal_reason="prompt_too_long") == "prompt_too_long"
+    assert why(subtype="error_during_execution", is_error=True,
+               errors=["first", "second\nline."]) == "first; second line (error_during_execution)"
+    assert why(subtype="error_max_turns", errors=None) == "error_max_turns"
+    assert why(is_error=True) == "unknown error"
+    # Findings JSON is never printed (issue #33), nor a page of error text.
+    assert why(is_error=True, result='{"issues": []}') == "unknown error"
+    assert len(why(subtype="error_during_execution", errors=["x " * 5000])) < 600
+
+
+def test_a_stop_claude_exits_0_on_is_still_said(tmp_path, monkeypatch, capsys):
+    rc, _ = _run_pipeline(tmp_path, monkeypatch,
+                          {"subtype": "success", "terminal_reason": "hook_stopped"})
+    out = capsys.readouterr().out
+    assert rc == 1 and "produced no findings; claude stopped early: hook_stopped;" in out
+    rc, _ = _run_pipeline(tmp_path / "b", monkeypatch, NO_NETWORK,
+                          write_findings=_sample_findings())
+    out = capsys.readouterr().out
+    assert rc == 0 and f"WARNING: claude stopped early: {NO_NETWORK['result']}" in out
+    assert (tmp_path / "b/exports/demo-review.html").is_file()
+
+
+def test_a_stop_without_an_envelope_points_to_the_output(tmp_path, monkeypatch, capsys):
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, "Segmentation fault", rc=3)
+    out = capsys.readouterr().out
+    assert rc == 3 and "not valid JSON" in out and "Details: exports/.claude.output" in out
+    assert "gave no reason" not in out
+
+
+def _fake_cli(monkeypatch, stdout="", error=None):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw))
+        if error:
+            raise error
+        return SimpleNamespace(stdout=stdout, returncode=0)
+    monkeypatch.setattr(run_review.subprocess, "run", run)
+    return calls
+
+
+def _initialized(models):
+    return "\n".join(["not json", "[1]", '{"type": "system", "subtype": "hook_started"}',
+                      json.dumps({"type": "control_response", "response": {
+                          "subtype": "success", "request_id": "models",
+                          "response": {"models": models}}})])
+
+
+def test_resolve_model_asks_the_cli_without_a_prompt(monkeypatch):
+    calls = _fake_cli(monkeypatch, _initialized([
+        {"value": "default", "resolvedModel": "model-a"},
+        {"value": "opus", "resolvedModel": "model-b"}, {"value": "old-cli"}]))
+    assert run_review.resolve_model("claude", "opus") == "model-b"
+    assert run_review.resolve_model("claude", "old-cli") is None
+    assert run_review.resolve_model("claude", "not-listed") is None
+    cmd, kw = calls[0]
+    # Only the initialize request is sent: a user message would be a paid call.
+    assert [json.loads(ln)["request"] for ln in kw["input"].splitlines()] == [
+        {"subtype": "initialize"}]
+    assert cmd[cmd.index("--print") + 1].startswith("--") and kw["timeout"]
+
+
+@pytest.mark.parametrize("stdout, error", [
+    ("", None), (_initialized(None), None), (_initialized([1]), None),
+    ('{"type": "control_response", "response": {"subtype": "error"}}', None),
+    ("", FileNotFoundError()), ("", subprocess.TimeoutExpired("claude", 1))])
+def test_resolve_model_never_fails_a_review(monkeypatch, stdout, error):
+    _fake_cli(monkeypatch, stdout, error)
+    assert run_review.resolve_model("claude", "opus") is None
+
+
+@pytest.mark.parametrize("model, resolved, banner, listed", [
+    ("opus", "model-b", "opus (alias to model-b)", False),
+    ("model-b", "model-b", "model-b", False),
+    ("opus", None, "opus", True)])
+def test_the_model_is_named_before_or_after_the_run(tmp_path, monkeypatch, capsys,
+                                                    model, resolved, banner, listed):
+    monkeypatch.setattr(run_review, "resolve_model", lambda _claude, _model: resolved)
+    _run_pipeline(tmp_path, monkeypatch, BUDGET_STOP, rc=1,
+                  overrides={"THOMSONLINT_MODEL": model})
+    lines = capsys.readouterr().out.splitlines()
+    assert f"      Model   : {banner}" in lines
+    # Several models: all listed with their cost, none called the reviewer.
+    assert ("      Models   : claude-opus-4-7 ($10.94), claude-haiku-4-5-20251001 ($0.16)"
+            in lines) is listed
 
 
 def test_validate_json_one_line_and_only(tmp_path):

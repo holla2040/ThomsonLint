@@ -18,8 +18,8 @@
       "scope": "Schematic",
       "component_id": ["Q3"],
       "net_id": ["GND", "M-"],
-      "summary": "AON7544 schematic symbol has 3 pins; footprint has 8 pads + EP — verify multi-pad bonding in layout.",
-      "description": "The schematic uses a generic FET-NCH symbol (D/S/G only). The board export lists pads 1-8 plus EP. If the symbol-to-footprint pin map is wrong, only one source pad and one drain pad will be netted. RDS(on) and θJA degrade 4-5×.",
+      "summary": "The Q3 symbol has 3 pins for a footprint with 8 pads and an exposed pad, so some pads may be unconnected.",
+      "description": "Q3 (AON7544) switches the motor's M- side to GND. Its package shares the current and heat across several source and drain pads.\n\nThe schematic uses a generic FET-NCH symbol with only D, S and G pins. The board export lists pads 1-8 plus the exposed pad.\n\nIf the symbol-to-footprint pin map is wrong, only one source pad and one drain pad will be netted. RDS(on) and θJA would then be 4-5× worse.",
       "evidence": [
         { "label": "Pins 1, 2, 3", "datasheet": "Source", "design": "tied to GND polygon — verify in layout", "verdict": "unverified", "source": "exports/_shared/datasheets/FET-N - AON7544 - DFN3x3 - C315567.pdf p.1" },
         { "label": "Pin 4",          "datasheet": "Gate",   "design": "GATE_Q3 net",                          "verdict": "ok",         "source": "exports/_shared/datasheets/FET-N - AON7544 - DFN3x3 - C315567.pdf p.1" },
@@ -42,8 +42,8 @@
       "scope": "Board",
       "component_id": ["U2"],
       "net_id": ["PS_SW", "GND"],
-      "summary": "PS_SW trace on L1 crosses a keepout in the L2 GND reference plane — return-path discontinuity.",
-      "description": "The PS_SW net is routed on L1 Top. Stackup confirms L2 GND is the adjacent reference plane (copper_stack[1], position 'inner'). A 1.2 mm restrict zone on L2 directly under the SW trace forces the return current to detour around the keepout, increasing loop area and broadband emissions.",
+      "summary": "The PS_SW trace on L1 crosses a gap in the GND plane below it.",
+      "description": "PS_SW is the switching node of the U2 boost converter. Its return current should flow in the GND plane directly under the trace.\n\nPS_SW is routed on L1 Top, and the stackup shows L2 GND is the plane next to it. A 1.2 mm restrict zone on L2 (a keepout) leaves a gap in that plane directly under the trace.\n\nThe return current has to detour around the gap, which increases the loop area and broadband emissions.",
       "evidence": [
         { "label": "Adjacent reference plane to L1 Top", "datasheet": "Continuous return required (EMC_PATH_001)", "design": "L2 GND (copper_stack[1])", "verdict": "ok",   "source": "exports/sample_brd-thomson-export-stack.json" },
         { "label": "Keepout under SW trace",             "datasheet": "No discontinuities in return path",       "design": "1.2 mm restrict zone breaks pour", "verdict": "fail", "source": "exports/sample_brd-img-cu-L2-GND.png — keepout visible 4 mm SW of U2 pad 1" },

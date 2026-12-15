@@ -646,24 +646,40 @@ def _load_export(path: Path):
             return None, raw
 
 
-def collect_design_info(findings_path: str, project_name: str) -> dict:
-    """Design version + export fingerprint for the report header.
+def export_files(folder: Path) -> list[Path]:
+    # By name, not Path order, which ignores case on Windows only.
+    return sorted(folder.glob("*-thomson-export-*.json"), key=lambda p: p.name)
 
-    Reads the capture's ``*-thomson-export-*.json`` next to the findings file.
-    In a shared (legacy flat) folder only the project's own files count.
-    """
-    folder = Path(findings_path).resolve().parent
-    exports = sorted(folder.glob("*-thomson-export-*.json"))
+
+def own_exports(findings_path, project_name: str) -> list[Path]:
+    """The ``*-thomson-export-*.json`` next to the findings file. In a shared
+    (legacy flat) folder only the project's own files count."""
+    exports = export_files(Path(findings_path).resolve().parent)
     if sum(p.name.endswith("-thomson-export-sch.json") for p in exports) > 1:
         owner = run_history.designs_of([p.name for p in exports])
         mine = run_history.match_design(set(owner.values()), project_name)
         if len(mine) > 1:       # can't tell which: name none rather than mix them
             mine = set()
         exports = [p for p in exports if owner.get(p.name) in mine]
-    docs, digest = [], hashlib.sha256()
+    return exports
+
+
+def export_digest(exports: list[Path]) -> str:
+    """SHA-256 over names and contents; the review proof gives it whole, the
+    report header its first 16 digits."""
+    digest = hashlib.sha256()
     for p in exports:
-        data, raw = _load_export(p)
-        digest.update(p.name.encode("utf-8") + b"\0" + raw)
+        digest.update(p.name.encode("utf-8") + b"\0" + p.read_bytes())
+    return digest.hexdigest()
+
+
+def collect_design_info(findings_path: str, project_name: str) -> dict:
+    """Design version + export fingerprint for the report header, from the
+    capture's export JSONs."""
+    exports = own_exports(findings_path, project_name)
+    docs = []
+    for p in exports:
+        data, _ = _load_export(p)
         if not isinstance(data, dict):
             continue
         if p.name.endswith("-thomson-export-sch.json"):
@@ -686,7 +702,7 @@ def collect_design_info(findings_path: str, project_name: str) -> dict:
     return {
         "documents": docs,
         "files": [p.name for p in exports],
-        "fingerprint": ("sha256:" + digest.hexdigest()[:16]) if exports else None,
+        "fingerprint": ("sha256:" + export_digest(exports)[:16]) if exports else None,
     }
 
 
@@ -806,6 +822,24 @@ def stamp_source(findings_path: str, source: dict | None) -> None:
     run_history.write_json(Path(findings_path), findings)
 
 
+def write_proof(findings_path: Path, stamped, args) -> None:
+    """The review proof, for pull requests. Never fails a finished review."""
+    try:
+        import review_proof     # late: it imports this module
+        proof = review_proof.write(findings_path, (stamped or {}).get("commit"),
+                                   args.run_output, args.run_exit)
+    except Exception as exc:
+        print(f"WARNING: no review proof: {type(exc).__name__}: {exc}")
+        old = findings_path.parent / run_history.PROOF_NAME
+        try:
+            old.unlink(missing_ok=True)
+        except OSError:
+            print(f"WARNING: {_shown(old)} is an earlier run's and can't be deleted; don't use it.")
+        return
+    if proof:
+        print(f"Review proof (no design data, for pull requests): {_shown(proof)}")
+
+
 def _shown(path) -> str:
     """A path for the console: relative to the repository when inside it."""
     return run_history._repo_rel(Path(path).resolve()) or str(path)
@@ -816,6 +850,9 @@ def main():
     parser.add_argument("findings_json", help="Path to the findings JSON file.")
     parser.add_argument("--output", default=None,
                         help="Output directory (default: the findings file's folder).")
+    # run_review.py: Claude's saved output and exit code, for the review proof.
+    parser.add_argument("--run-output", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--run-exit", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     # Messages echo findings content; don't crash on a Windows code-page pipe.
     for stream in (sys.stdout, sys.stderr):
@@ -823,7 +860,8 @@ def main():
             stream.reconfigure(errors="backslashreplace")
 
     try:
-        load_findings(args.findings_json)       # check before touching the file
+        # check before touching the file
+        stamped = load_findings(args.findings_json).get("thomsonlint_source")
         # Said once here, not in load_findings: render_report and the
         # history copy load it again (#33 saw it printed three times).
         print("Findings JSON validated against schema.")
@@ -840,6 +878,7 @@ def main():
     # elsewhere (--output) or one regenerated inside history/.
     folder = Path(args.findings_json).resolve().parent
     if Path(out_path).resolve().parent == folder and folder.parent.name != "history":
+        write_proof(Path(args.findings_json).resolve(), stamped, args)
         with open(args.findings_json, encoding="utf-8") as f:
             key = safe_project_name(json.load(f)["project_name"])
         kept = run_history.snapshot_run(folder, key)

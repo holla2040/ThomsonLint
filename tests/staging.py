@@ -14,6 +14,7 @@ PIPELINE_FILES = (
     "tests/findings_schema.json", "tests/sample_findings.json",
     "tools/gen_report.py", "tools/run_history.py", "tools/gen_context.py",
     "tools/run_review.py", "tools/validate_findings.py", "tools/shared_files.py",
+    "tools/review_proof.py",
     "gen_context.sh",
     "docs/REVIEWER_INSTRUCTIONS.md", "docs/AI_Hardware_Design_Review_KnowledgeBase.md",
 )
@@ -54,9 +55,9 @@ _ODD = {"project_name": "demo", "issues": [{"domain": "x", "summary": "y", "evid
 _DEEP = "[" * 100000 + "]" * 100000
 _UNUSABLE = "the reviewer's findings can't be used"
 FAILURES = {
-    "stopped with nothing": (dict(rc=3), 3, "claude stopped (exit code 3", []),
-    "stopped halfway": (dict(rc=3, writes=_HALF), 3, "without usable findings", [_HALF]),
-    "stopped, not the schema's": (dict(rc=3, writes=_NOT_OURS), 3, "without usable findings", [_NOT_OURS]),
+    "stopped with nothing": (dict(rc=3), 3, "gave no reason in its output", []),
+    "stopped halfway": (dict(rc=3, writes=_HALF), 3, "left no usable findings", [_HALF]),
+    "stopped, not the schema's": (dict(rc=3, writes=_NOT_OURS), 3, "left no usable findings", [_NOT_OURS]),
     "envelope is not JSON": (dict(envelope="{bad"), 1, "not valid JSON", []),
     "envelope is empty": (dict(envelope=""), 1, "not valid JSON", []),
     "envelope is not UTF-8": (dict(envelope=b"\xff{}"), 1, "can't be read", []),

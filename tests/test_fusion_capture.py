@@ -279,7 +279,7 @@ def test_a_capture_keeps_the_last_run_of_an_existing_folder(tmp_path, monkeypatc
     findings.write_text(findings_for(folder), encoding="utf-8")
     write_report(monkeypatch, findings)
     assert {p.name for p in current.iterdir() if p.is_file()} == exports | {
-        findings.name, f"{folder}-review.html"}
+        findings.name, f"{folder}-review.html", run_history.PROOF_NAME}
     assert len(list((out / "history").iterdir())) == 2
 
 
@@ -294,7 +294,8 @@ def test_report_archives_a_run_that_was_never_copied(tmp_path, monkeypatch):
     findings.write_text(findings_for("Motor__Left_2_"), encoding="utf-8")
     write_report(monkeypatch, findings)
     kept = out / "history" / "20010101-130000"
-    assert {p.name for p in kept.iterdir()} == exports | {findings.name, "Motor__Left_2_-review.html"}
+    assert {p.name for p in kept.iterdir()} == exports | {
+        findings.name, "Motor__Left_2_-review.html", run_history.PROOF_NAME}
 
 
 BRACKETS, TWIN = "Motor_(Left_2)", "Motor__Left_2_"
@@ -611,6 +612,7 @@ def test_a_capture_becomes_one_consistent_report(tmp_path, monkeypatch, capsys):
         [a for a in argv if not a.startswith("--run-")] + ["--skip-images", "--out", str(out)]))
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(run_review, "find_claude", lambda: "claude")
+    monkeypatch.setattr(run_review, "resolve_model", lambda _claude, _model: "model-x")
     monkeypatch.delenv("THOMSONLINT_NO_CAPTURE", raising=False)
     monkeypatch.chdir(tmp_path)
 
