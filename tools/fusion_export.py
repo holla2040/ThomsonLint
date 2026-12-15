@@ -347,7 +347,8 @@ _EDITOR_SUFFIXES = ("schematic", "sch", "board", "brd", "pcb")
 
 def design_key(name: str) -> str:
     """Folder name for a design: its base name minus a trailing editor suffix."""
-    base = sanitize(extract_base_name(name))
+    # History matches the key literally against export names, which retain brackets.
+    base = sanitize(extract_base_name(name), extra="[](){}")
     low = base.lower()
     for suf in _EDITOR_SUFFIXES:
         for sep in ("_", "-"):

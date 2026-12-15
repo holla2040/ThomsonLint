@@ -69,10 +69,10 @@ def _file_design(name: str) -> str | None:
     return None
 
 
-def safe_name(text: str) -> str:
+def safe_name(text: str, *, extra: str = "") -> str:
     """``text`` as it appears in a folder name: the same rule everywhere, so
     "Widget (Rev/2)", its files and its folder can be told to belong together."""
-    return "".join(c if (c.isalnum() or c in "-_") else "_" for c in text)
+    return "".join(c if (c.isalnum() or c in "-_" or c in extra) else "_" for c in text)
 
 
 # Editor suffixes by the kind of file they belong on.

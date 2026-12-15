@@ -50,7 +50,8 @@ class Replay:
         if src == fx.HAS_BOARD_SCRIPT:
             return {"message": "THOMSONLINT_BOARD " + ("yes" if self.has_board else "no")}
         if src == fx.DOC_INFO_SCRIPT:
-            name = "temp sch" if self.side == "schematic" else "temp brd"
+            entity = "Schematic" if self.side == "schematic" else "Board"
+            name = self.pages[self.side][entity]["0"]["items"][0]["name"].rsplit(".", 1)[0]
             return {"message": "THOMSONLINT_DOC " + json.dumps({"name": name, "unsaved_changes": False})}
         return {"success": True}
 
@@ -188,6 +189,34 @@ def test_bottom_pad_and_signal_isolation():
                             {"name": "2", "x_mm": 8, "y_mm": 20}]
     signal, = board["signals"]
     assert (signal["trace_length_mm"], signal["on_pad_length_mm"]) == (2, 1)
+
+
+@pytest.mark.parametrize("key", ["Power_[AB]", "Power_(Rev_2)", "Power_{A}"])
+def test_bracketed_design_archives_only_its_own_exports(tmp_path, monkeypatch, key):
+    bridge = Replay()
+    for side, entity, suffix in [("schematic", "Schematic", "sch"), ("board", "Board", "brd")]:
+        row = bridge.pages[side][entity]["0"]["items"][0]
+        row["name"] = f"{key.replace('_', ' ')} {suffix}.{suffix}"
+    monkeypatch.setattr(fx, "FusionBridge", lambda host: bridge)
+    args = fx.build_args(["all", "--skip-images", "--out", str(tmp_path)])
+    sch = tmp_path / f"{key}_sch-thomson-export-sch.json"
+    old = b'{"export_date":"1/1/2001 1:00 PM"}'
+    sch.write_bytes(old)
+    other = tmp_path / "Power_A_sch-thomson-export-sch.json"
+    other.write_bytes(b"unrelated")
+
+    assert fx.run(args) == 0
+    history = tmp_path / "history"
+    previous = history / "20010101-130000"
+    assert (previous / sch.name).read_bytes() == old
+    current, = [d for d in history.iterdir() if d != previous]
+    expected = {sch.name} | {f"{key}_brd-thomson-export-{kind}.json"
+                             for kind in ("brd", "stack", "drc")}
+    assert {p.name for p in current.iterdir()} == expected
+    for name in expected:
+        assert (current / name).read_bytes() == (tmp_path / name).read_bytes()
+    assert other.read_bytes() == b"unrelated"
+    assert not (previous / other.name).exists()
 
 
 @pytest.mark.parametrize("mode", ["full", "no-board", "absent", "interrupted"])
