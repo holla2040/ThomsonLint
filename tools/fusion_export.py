@@ -59,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fusion_bridge import (DEFAULT_SHARE, MAX_PAGES, BridgeError, FusionBridge,
                            to_fusion_path, truncated_read)
 from run_history import _repo_rel, clear_generated, now_export_date, snapshot_run
+from run_history import safe_name as sanitize
 import fusion_scripts
 from shared_files import PLACEHOLDERS, SHARED, shared_dir
 
@@ -323,10 +324,6 @@ def copper_rank(num: int) -> int:
     if num == 304:
         return 400
     return 50 + num
-
-
-def sanitize(s: str) -> str:
-    return "".join(c if (c.isalnum() or c in "-_") else "_" for c in s)
 
 
 def extract_base_name(fullpath: str) -> str:
@@ -1078,6 +1075,17 @@ class Exporter:
                 break
             # parentReferences can read empty for a few seconds after a save
         return None
+
+    def back_to_schematic(self) -> None:
+        """After a failure, leave the session where a capture ends. Best
+        effort: the failure itself is what the user must hear about."""
+        try:
+            # Only from the board: EDIT .S1 on the schematic may be a no-op,
+            # which arms the dialog latch.
+            if self._read("electronics.Board", {"pagination": {"limit": 1, "offset": 0}}):
+                self._dispatch("EDIT .S1;")
+        except (BridgeError, CaptureError):
+            pass
 
     def ensure_board(self) -> None:
         if self._read("electronics.Board", {"pagination": {"limit": 1, "offset": 0}}):
@@ -2308,6 +2316,9 @@ def cmd_all(exp: Exporter, args) -> None:
         sch_imgs = []
     try:
         cmd_brd(exp, args)
+        if not args.skip_images:
+            brd_imgs = exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
+            _copy_images(sch_imgs + brd_imgs, out)
     except NoBoardError:
         # Never left the schematic, so no EDIT .S1 at the end: a no-op EDIT
         # arms the dialog latch.
@@ -2315,9 +2326,9 @@ def cmd_all(exp: Exporter, args) -> None:
         if not args.skip_images:
             _copy_images(sch_imgs, out)
         return
-    if not args.skip_images:
-        brd_imgs = exp.images_board(_image_prefix(exp, args, True), args.brd_dpi)
-        _copy_images(sch_imgs + brd_imgs, out)
+    except (BridgeError, CaptureError):
+        exp.back_to_schematic()
+        raise
     exp.wait_channel()
     exp._dispatch("EDIT .S1;")  # leave the session on the schematic tab
 

@@ -36,7 +36,7 @@ Byte-identical to `./gen_context.sh > review_instructions.txt`. Use `-o`, not `>
 ```bash
 python tools/run_review.py [--no-capture] [project]
 ```
-Captures the design open in Fusion first (`fusion_bridge.main(["ping"])`, then `fusion_export.run`, in-process) and reviews the folder that capture wrote; stops before calling `claude` if Fusion does not answer, and errors if a named project is not the one open (issues #34, #35). `--no-capture` / `THOMSONLINT_NO_CAPTURE=1` reviews existing exports instead. Needs `claude` on PATH; validate/report steps run under the same interpreter.
+Captures the design open in Fusion first (`fusion_bridge.main(["ping"])`, then `fusion_export.run`, in-process) and reviews the folder that capture wrote; stops before calling `claude` if Fusion does not answer, and errors if a named project is not the one open (issues #34, #35). `--no-capture` / `THOMSONLINT_NO_CAPTURE=1` reviews existing exports instead. Needs `claude` on PATH; validate/report steps run under the same interpreter. Findings that can't be used (no whole JSON, or not the schema's) are set aside as `<project>-findings.json.rejected`, and those that were in the folder before are put back (a capture has already moved them to `history/`); `tests/staging.py` holds the table of failures this is tested with.
 
 ### Validate findings coverage (mandatory before report)
 ```bash
@@ -112,12 +112,25 @@ ULP-free capture: emits the same `-thomson-export-{sch,brd,stack}.json` contract
 
 **DRC export (Fusion Insider 2707.0.73+, preview API).** `brd` also writes `-thomson-export-drc.json` from `electronics.Error` — Fusion's own results from the last DRC run (code, description, type, state incl. `approved` waivers, layer, x/y in mm). Skipped on builds without the entity. `validate_findings.py` counts it as a design input, so it must be cited if present. The same build adds `EcadDrawing.executeCommands` (per-command status for EAGLE command batches); the capture still dispatches through `Electron.run` because `EDIT` / `EXPORT IMAGE` haven't been verified through the new API.
 
+## Tests
+
+```bash
+python -m pytest -q tests
+```
+Needs `pytest`. Tests that need bash (`gen_context.sh`), Node, a browser or Pillow skip without them; set `THOMSONLINT_REQUIRE_TOOLS=1` to make such a skip a failure. `tests/staging.py` lists every file the review pipeline runs (`PIPELINE_FILES`): a new module it imports must be added there, or the pipeline tests fail with "could not check". A test of a step must run that step through its real entry point; a helper test alone does not show that `main()` calls it.
+
+CI (`.github/workflows/tests.yml`) runs the suite on Windows and macOS only: Fusion doesn't run on Linux, and the path handling there assumes WSL.
+
 ## Standing Rule: Apply Every Change Project-Wide
 
 **Every requested change is applied to the whole project, not just the file it was noticed in.** Before calling a change done:
 
 1. Search the whole repo (code, `gen_context.sh` and its `.py` port, the ULPs and the KiCad exporter, docs, README, tests, configs) for every other place the same value, default or pattern appears, and change those too. The pairs that drift: `gen_context.py` / `gen_context.sh`, `fusion_export.py` / `fusion-electronics-export.ulp` / `kicad-export.py`, and code / `docs/REVIEWER_INSTRUCTIONS.md` / README. If a place deliberately stays different, say so.
 2. **Before every commit, a fresh subagent that has not seen the work reviews it.** It, and every other subagent that reviews work in this project, runs on the current Opus (Agent tool, `model: "opus"`: the alias, never a pinned version). Give it the original request in the user's words, and have it check that request against the **whole repo, not just the diff**, and list every place still not updated. Fix what it finds before committing.
+
+## Standing Rule: Small Jobs Go to Background Subagents
+
+Hand small, self-contained jobs (a single commit, a removal, an issue reply) to a background subagent, so the main session stays free to talk and to plan. The job isn't done until its result has been read and reported. The fresh pre-commit review above still applies, by a different subagent.
 
 ## Standing Rule: Question Hard-Coded Values in Contributions
 

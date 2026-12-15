@@ -109,6 +109,21 @@ BOARD = [("C5",{"VOLTAGE":"25V","TOLERANCE":"±10%","MPN":"GRM188"}),("C6",{}),(
          ("U4",{"OUTPUT_VOLTAGE":"3.3V","QUIESCENT_CURRENT":"2uA"}),("D1",{"REVERSE_VOLTAGE":"40V","FORWARD_CURRENT":"3A"}),("C8",{"VOLTAGE":"25VDC"}),("Q1",{"MPN":"AON7544","VOLTAGE":"30V"})]
 
 
+# One per rule, about the parts in BOARD.
+FALSE_CLAIMS = [
+    {"summary": "F2 fuse rating is not specified", "component_id": ["F2"]},
+    {"summary": "Q1 part number is not specified", "component_id": ["Q1"]},
+    {"summary": "No AON7544 datasheet is present"},
+    {"summary": "Q1 is hot", "recommended_actions": ["Download the AON7544 datasheet"]}]
+
+
+def only_the_false_claims(out):
+    assert [re.match(r"issues\[(\d+)\]", e).group(1) for e in out] == ["1", "2", "3", "4"], out
+    for text, reason in zip(out, ("FUSE_RATING=15A/32V/FAST", "MPN=AON7544",
+                                  "is about a datasheet file", "asks the designer")):
+        assert reason in text
+
+
 @pytest.mark.parametrize("case", [
     ("Input capacitor required by the U3 datasheet is missing",),
     ("Bootstrap capacitor recommended in the datasheet is not present on U3",),
@@ -161,14 +176,16 @@ BOARD = [("C5",{"VOLTAGE":"25V","TOLERANCE":"±10%","MPN":"GRM188"}),("C6",{}),(
     ("The current rating of L1 is lower than the limit and is not given headroom",["L1"]),
 ])
 def test_true_findings_are_never_rejected(tmp_path, case):
+    """Beside a false claim, which must be the only one rejected: a check that
+    did nothing would fail here."""
     summary, refs, desc, actions = (list(case) + [[], "", []][len(case) - 1:])
     (tmp_path / "a-thomson-export-sch.json").write_text(json.dumps(
         {"components": [{"ref": r, "attributes": a} for r, a in BOARD]}), encoding="utf-8")
     out = []
-    vf.check_part_data_rules({"issues": [{
-        "summary": summary, "component_id": refs, "description": desc,
-        "recommended_actions": actions}]}, tmp_path, out)
-    assert out == []
+    vf.check_part_data_rules({"issues": [
+        {"summary": summary, "component_id": refs, "description": desc,
+         "recommended_actions": actions}, *FALSE_CLAIMS]}, tmp_path, out)
+    only_the_false_claims(out)
 
 
 @pytest.mark.parametrize("ref, attrs, text, actions", [
@@ -186,12 +203,17 @@ def test_true_findings_are_never_rejected(tmp_path, case):
 ])
 def test_true_findings_from_the_second_review(tmp_path, ref, attrs, text, actions):
     (tmp_path / "a-thomson-export-sch.json").write_text(json.dumps(
-        {"components": [{"ref": ref, "attributes": attrs}, {"ref": "-"}]}), encoding="utf-8")
+        {"components": [{"ref": ref, "attributes": attrs}, {"ref": "-"},
+                        {"ref": "F2", "attributes": {"FUSE_RATING": "15A/32V/FAST"}},
+                        *([] if ref == "Q1" else [{"ref": "Q1", "attributes": {"MPN": "AON7544"}}])]}),
+        encoding="utf-8")
     out = []
-    vf.check_part_data_rules({"issues": [{
-        "summary": text, "description": text, "component_id": [ref],
-        "recommended_actions": actions}]}, tmp_path, out)
-    assert out == []
+    vf.check_part_data_rules({"issues": [
+        {"summary": text, "description": text, "component_id": [ref],
+         "recommended_actions": actions},
+        *(FALSE_CLAIMS if ref != "Q1" else [])]}, tmp_path, out)
+    only_the_false_claims(out) if ref != "Q1" else None
+    assert not any(e.startswith("issues[0]") for e in out)
 
 
 @pytest.mark.parametrize("summary", [
@@ -215,6 +237,14 @@ def test_true_findings_from_the_second_review(tmp_path, ref, attrs, text, action
 ])
 def test_true_findings_from_later_reviews(tmp_path, summary):
     assert errors(tmp_path, summary, ["R18"] if summary.startswith("R18") else []) == []
+
+
+def test_the_part_comes_from_component_id_when_the_text_names_none(tmp_path):
+    text = "The fuse rating is not specified"
+    found = errors(tmp_path, text, ["F1"])
+    assert len(found) == 1 and "F1 FUSE_RATING=15A/32V/FAST" in found[0]
+    for other in (["R18"], ["C5"], [], ["F7"]):     # no fuse, or not on the board
+        assert errors(tmp_path, text, other) == []
 
 
 def test_each_guard_against_a_false_rejection(tmp_path):

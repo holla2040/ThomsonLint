@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 KB = REPO / "docs" / "AI_Hardware_Design_Review_KnowledgeBase.md"
 
@@ -13,9 +15,20 @@ def _series() -> dict[str, list[float]]:
     text = KB.read_text(encoding="utf-8")
     app = text[text.index("## Appendix Q: Standard Component Values (E-Series)"):]
     app = app.split("\n## ", 1)[0]
+    return _tables(app)
+
+
+def _tables(app: str) -> dict[str, list[float]]:
+    """Each series once, and nothing in its table but values with a decimal."""
     out = {}
     for m in re.finditer(r"\*\*(E\d+) \([^)]*\):\*\*(.*?)(?=\n\*\*E\d+ |\Z)", app, re.S):
-        out[m.group(1)] = [float(v) for v in re.findall(r"\d+\.\d+", m.group(2))]
+        assert m.group(1) not in out, f"{m.group(1)} has two tables"
+        # The table ends at the first blank line after it has begun.
+        body = m.group(2).strip().split("\n\n")[0]
+        tokens = [t for t in re.split(r"[\s,|·]+", body) if t and not re.fullmatch(r"-{3,}", t)]
+        bad = [t for t in tokens if not re.fullmatch(r"\d\.\d{1,2}", t)]
+        assert not bad, f"{m.group(1)}: not a value: {bad}"
+        out[m.group(1)] = [float(t) for t in tokens]
     return out
 
 
@@ -38,3 +51,12 @@ def test_every_series_is_complete_and_standard():
     # Issue 43
     assert 6.34 in s["E96"] and 6.49 in s["E96"] and 1.10 in s["E96"]
     assert all(6.43 not in v for v in s.values())     # "64.3 kΩ (E96)" was wrong
+
+
+def test_the_reader_notices_a_damaged_table():
+    good = "**E6 (20 %):** 1.0, 1.5, 2.2, 3.3, 4.7, 6.8"
+    assert _tables(good) == {"E6": [1.0, 1.5, 2.2, 3.3, 4.7, 6.8]}
+    for bad, says in ((good + "\n" + good, "two tables"), (good.replace("2.2", "22"), "not a value"),
+                      (good.replace("2.2", "2.2x"), "not a value")):
+        with pytest.raises(AssertionError, match=says):
+            _tables(bad)

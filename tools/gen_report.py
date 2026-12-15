@@ -14,8 +14,10 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+from html import escape
 from pathlib import Path
 
 import run_history
@@ -108,6 +110,7 @@ header .meta { font-size: .85rem; color: #64748b; margin-top: 4px; }
 .actions button.active-Open { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
 .actions button.active-Accept { background: #dcfce7; border-color: #86efac; color: #166534; }
 .actions button.active-Ignore { background: #f1f5f9; border-color: #94a3b8; color: #64748b; }
+.storage-note { color: #9a3412; font-size: .85rem; font-weight: 600; margin-bottom: 8px; }
 .empty { text-align: center; padding: 40px; color: #94a3b8; font-size: .95rem; }
 .summary-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.08); font-size: .85rem; }
 .summary-table th { background: #f1f5f9; text-align: left; padding: 8px 12px; font-weight: 600; color: #334155; border-bottom: 2px solid #e2e8f0; }
@@ -149,6 +152,7 @@ header .meta { font-size: .85rem; color: #64748b; margin-top: 4px; }
       <button class="btn-sm" id="btnExportFile" title="Save a copy of this report with the current Open/Accept/Ignore statuses built in, to share">Export File</button>
     </div>
   </div>
+  <div id="storageNote" class="storage-note"></div>
   <div id="findings"></div>
   <div id="verifiedSection"></div>
   <div id="crossSection"></div>
@@ -179,26 +183,35 @@ const SEVERITY_ORDER = ["Critical", "Major", "Minor", "Advisory", "Informational
 const liveKey = "thomsonlint-review-" + FINDINGS_DATA.project_name;
 // An exported file (#31) has its own key, so opening it changes nobody's own
 // statuses; it starts from the statuses it was exported with.
+// A browser may refuse storage (private window, policy, file:// setting). The
+// report still works then; it says that statuses won't be kept.
+let storageWorks = true;
+function storageGet(key) {
+  try { return localStorage.getItem(key); } catch(e) { storageWorks = false; return null; }
+}
+function storageSet(key, value) {
+  try { localStorage.setItem(key, value); } catch(e) { storageWorks = false; }
+}
 const storageKey = (RUN_STAMP ? liveKey + "@" + RUN_STAMP : liveKey)
   + (EMBEDDED ? "!exported-" + EMBEDDED.exported_at : "");
 // The export fingerprint of the run the live statuses were last opened with.
 const liveFingerprintKey = liveKey + ":fingerprint";
 
 function loadStatuses() {
-  let raw = localStorage.getItem(storageKey);
+  let raw = storageGet(storageKey);
   if (raw === null && EMBEDDED) return Object.assign({}, EMBEDDED.statuses);
   if (raw === null && RUN_STAMP && DESIGN_INFO.fingerprint
-      && localStorage.getItem(liveFingerprintKey) === DESIGN_INFO.fingerprint) {
+      && storageGet(liveFingerprintKey) === DESIGN_INFO.fingerprint) {
     // First open of the history copy of the run the live report shows:
     // start from its statuses, and keep them, so a later run doesn't change them.
-    raw = localStorage.getItem(liveKey);
-    if (raw !== null) localStorage.setItem(storageKey, raw);
+    raw = storageGet(liveKey);
+    if (raw !== null) storageSet(storageKey, raw);
   }
   try { return JSON.parse(raw) || {}; } catch(e) { return {}; }
 }
-function saveStatuses(s) { localStorage.setItem(storageKey, JSON.stringify(s)); }
+function saveStatuses(s) { storageSet(storageKey, JSON.stringify(s)); }
 if (!RUN_STAMP && !EMBEDDED && DESIGN_INFO.fingerprint) {
-  try { localStorage.setItem(liveFingerprintKey, DESIGN_INFO.fingerprint); } catch(e) {}
+  storageSet(liveFingerprintKey, DESIGN_INFO.fingerprint);
 }
 let statuses = loadStatuses();
 
@@ -237,7 +250,7 @@ function migrateStatuses(s) {
   }
   return moved;
 }
-if (migrateStatuses(statuses)) { try { saveStatuses(statuses); } catch(e) {} }
+if (migrateStatuses(statuses)) saveStatuses(statuses);
 
 function init() {
   document.getElementById("projectName").textContent = FINDINGS_DATA.project_name;
@@ -303,6 +316,9 @@ function render() {
 
     grouped[issue.severity || "Informational"].push({issue, idx, key, status: st});
   });
+
+  document.getElementById("storageNote").textContent = storageWorks ? "" :
+    "This browser isn't keeping the statuses: they are lost when the page closes. Use Export File to save them.";
 
   // Stats
   const statsEl = document.getElementById("stats");
@@ -591,7 +607,9 @@ function exportSummary() {
     CROSS.forEach(c => lines.push(`- ${ruleIdStr(c.rule_id) || "(no rule)"}: ${c.summary}`));
     lines.push("");
   }
-  navigator.clipboard.writeText(lines.join("\n")).then(() => alert("Summary copied to clipboard."), () => alert("Failed to copy to clipboard."));
+  const failed = () => alert("Failed to copy to clipboard.");
+  if (!navigator.clipboard) { failed(); return; }
+  navigator.clipboard.writeText(lines.join("\n")).then(() => alert("Summary copied to clipboard."), failed);
 }
 
 function exportFile() {
@@ -632,13 +650,14 @@ def collect_design_info(findings_path: str, project_name: str) -> dict:
     """Design version + export fingerprint for the report header.
 
     Reads the capture's ``*-thomson-export-*.json`` next to the findings file.
-    In a shared (legacy flat) folder only files named after the project count.
+    In a shared (legacy flat) folder only the project's own files count.
     """
     folder = Path(findings_path).resolve().parent
-    key = project_name.replace(" ", "_")
-    exports = sorted(p for p in folder.glob("*-thomson-export-*.json")
-                     if p.name.startswith(key + "-") or p.name.startswith(key + "_")
-                     or len(list(folder.glob("*-thomson-export-sch.json"))) <= 1)
+    exports = sorted(folder.glob("*-thomson-export-*.json"))
+    if sum(p.name.endswith("-thomson-export-sch.json") for p in exports) > 1:
+        owner = run_history.designs_of([p.name for p in exports])
+        mine = run_history.match_design(set(owner.values()), project_name)
+        exports = [p for p in exports if owner.get(p.name) in mine]
     docs, digest = [], hashlib.sha256()
     for p in exports:
         data, raw = _load_export(p)
@@ -705,6 +724,13 @@ def safe_project_name(project_name: str) -> str:
     return safe
 
 
+def script_json(value) -> str:
+    """JSON for inside a <script> element. The HTML parser ends the element at
+    "</script" (and "<!--" changes how it looks for the end) before any
+    JavaScript runs, so no "<" may appear; \\u003c is the same string in JS."""
+    return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
+
+
 def render_report(findings_path: str, output_dir: str | None = None) -> str:
     """Write ``<project>-review.html`` for a findings file; return its path.
 
@@ -713,19 +739,19 @@ def render_report(findings_path: str, output_dir: str | None = None) -> str:
     findings = load_findings(findings_path)
     if output_dir is None:
         output_dir = os.path.dirname(os.path.abspath(findings_path))
-    findings_json_str = json.dumps(findings, ensure_ascii=False)
-    html = HTML_TEMPLATE.replace("{{PROJECT_NAME}}", findings["project_name"])
-    html = html.replace("{{FINDINGS_JSON}}", findings_json_str)
-    design_info = collect_design_info(findings_path, findings["project_name"])
-    html = html.replace("{{DESIGN_INFO}}", json.dumps(design_info, ensure_ascii=False))
-    html = html.replace("{{REPORT_DIR}}", json.dumps(run_history._repo_rel(Path(output_dir))))
     out = Path(output_dir).resolve()
-    html = html.replace("{{RUN_STAMP}}", json.dumps(
-        out.name if out.parent.name == "history" else None))
+    values = {
+        "PROJECT_NAME": escape(findings["project_name"]),
+        "FINDINGS_JSON": script_json(findings),
+        "DESIGN_INFO": script_json(collect_design_info(findings_path, findings["project_name"])),
+        "REPORT_DIR": script_json(run_history._repo_rel(Path(output_dir))),
+        "RUN_STAMP": script_json(out.name if out.parent.name == "history" else None),
+    }
+    # In one pass: a finding may itself contain the text "{{DESIGN_INFO}}".
+    html = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], HTML_TEMPLATE)
     os.makedirs(output_dir, exist_ok=True)
     out_path = os.path.join(output_dir, safe_project_name(findings["project_name"]) + "-review.html")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(html)
+    Path(out_path).write_bytes(html.encode("utf-8", "backslashreplace"))
     return out_path
 
 
@@ -742,9 +768,7 @@ def stamp_export_date(findings_path: str) -> None:
         if k == "review_date":
             out["export_date"] = run_history.now_export_date()
     out.setdefault("export_date", run_history.now_export_date())
-    with open(findings_path, "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    run_history.write_json(Path(findings_path), out)
 
 
 def git_source(repo: Path | None = None) -> dict | None:
@@ -780,9 +804,7 @@ def stamp_source(findings_path: str, source: dict | None) -> None:
     if not isinstance(findings, dict) or "thomsonlint_source" in findings:
         return
     findings["thomsonlint_source"] = source
-    with open(findings_path, "w", encoding="utf-8") as f:
-        json.dump(findings, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    run_history.write_json(Path(findings_path), findings)
 
 
 def _shown(path) -> str:

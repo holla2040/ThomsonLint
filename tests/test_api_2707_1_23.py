@@ -46,6 +46,7 @@ class AttrBridge:
 
     def __init__(self, known, filtered_only=False):
         self.known, self.filtered_only, self.reads = known, filtered_only, []
+        self.filters = []
         self.rows = [
             {"object_id": -2147483648, "part_object_id": 11, "name": "LCSC", "value": "C1"},
             {"object_id": -2147483647, "part_object_id": 12, "name": "DNP", "value": "1"},
@@ -60,7 +61,7 @@ class AttrBridge:
             return {"items": []}
         flt = obj.get("filters")
         if flt:
-            assert flt == [{"property": "part_object_id", "op": "eq", "value": flt[0]["value"]}]
+            self.filters.append(flt)
             return {"items": [r for r in self.rows
                               if r["part_object_id"] == flt[0]["value"]]}
         return {"items": [] if self.filtered_only else list(self.rows)}
@@ -90,6 +91,8 @@ def test_attributes_under_a_part_filter_only():
     rows = exp._read_part_attributes(PARTS)
     assert sorted((r["part_object_id"], r["name"], r["value"]) for r in rows) == [
         (11, "LCSC", "C1"), (12, "DNP", "1")]
+    assert exp.bridge.filters == [[{"property": "part_object_id", "op": "eq", "value": i}]
+                                  for i in (11, 12)]
 
 
 def test_no_attribute_entity_warns_and_carries_on(capsys):
@@ -190,18 +193,6 @@ def test_supplement_scripts_are_valid_python_and_fully_substituted():
         compile(src, "<script>", "exec")
         assert "__TL_" not in src
         assert "def run(_context):" in src
-
-
-def test_read_only_scripts_call_nothing_that_writes():
-    # The supplement must not be able to change a design: no setters, adds,
-    # deletes, saves, commands or DRC runs.
-    src = fs.supplement_script(None)
-    for banned in (".add(", ".addBy", "deleteMe", ".save", "executeCommands",
-                   "runDrc", "executeTextCommand", ".activate(", "get3dPcbDesign"):
-        assert banned not in src, banned
-    assert "runDrc()" in fs.run_drc_script()          # never with a rules file
-    assert "executeCommands" not in fs.erc_script(False).split("def run(")[1].split(
-        "if False:")[0]
 
 
 def test_parse_marked_takes_the_last_marked_line():
@@ -572,7 +563,7 @@ ERC_ROWS = [{"code": 104, "description": "POWER pin U2 VCC connected to 3V3", "t
              "signature": "s", "module": "", "s": ["U2", "VCC", "3V3", "", "", ""]}]
 
 
-def test_erc_export_reads_existing_results_without_running_anything():
+def test_erc_export_reads_existing_results_without_running_anything(monkeypatch):
     bridge = MarkBridge(sch_tables(), {fs.MARK_ERC: {
         "ran": False, "checked_before": False, "checked_after": False, "errors": ERC_ROWS}})
     erc = fx.Exporter(bridge).gather_erc()
@@ -582,15 +573,20 @@ def test_erc_export_reads_existing_results_without_running_anything():
         "type": "warning", "state": "active", "sheet": 1, "x_mm": 165.1, "y_mm": 96.52,
         "details": ["U2", "VCC", "3V3"], "signature": "s"}]
     assert "erc_run" not in erc
-    assert "if False:" in bridge.scripts[-1]      # the ERC; branch is compiled out
+    fusion = FakeFusion()           # the script that was sent runs nothing
+    fusion.install(monkeypatch)
+    assert fusion.run(bridge.scripts[-1], fs.MARK_ERC)["ran"] is False and fusion.calls == []
 
 
-def test_run_erc_is_opt_in_and_recorded():
+def test_run_erc_is_opt_in_and_recorded(monkeypatch):
     bridge = MarkBridge(sch_tables(), {fs.MARK_ERC: {
         "ran": True, "checked_before": False, "checked_after": True, "seconds": 0.08,
         "modified_by_erc": [], "command_status": [[0, []]], "errors": ERC_ROWS}})
     erc = fx.Exporter(bridge).gather_erc(run=True)
-    assert "if True:" in bridge.scripts[-1] and 'ci.add("ERC;")' in bridge.scripts[-1]
+    fusion = FakeFusion()
+    fusion.install(monkeypatch)
+    assert fusion.run(bridge.scripts[-1], fs.MARK_ERC)["ran"] is True
+    assert fusion.calls == [("executeCommands", ["ERC;"])]
     assert erc["ran_at_capture"] is True and erc["results_current"] is True
     assert erc["erc_run"]["seconds"] == 0.08
     assert "ERC run by this capture" in erc["source"]
@@ -736,13 +732,18 @@ def test_design_names_with_dots_still_match(name):
     assert doc["supplement"]["available"] is True
 
 
-def test_commands_script_is_valid_and_keeps_quotes_and_backslashes():
+def test_commands_script_is_valid_and_keeps_quotes_and_backslashes(monkeypatch):
     # Unused by the capture so far (the image chain still goes through
     # Electron.run); kept compiling so the replacement is ready.
     cmds = ["DISPLAY NONE 20 21;", r"EXPORT IMAGE 'C:\Users\x\a b.png' 300;"]
-    src = fs.commands_script(cmds, target="board")
-    compile(src, "<script>", "exec")
-    assert repr(cmds) in src and "__TL_" not in src
+    fusion = FakeFusion()
+    fusion.install(monkeypatch)
+    out = fusion.run(fs.commands_script(cmds, target="schematic"), fs.MARK_CMD)
+    assert out["ran"] is True and fusion.calls == [("executeCommands", cmds)]
+    assert [x["command"] for x in out["results"]] == cmds
+    # The fake's board has no executeCommands: said, not raised.
+    assert "executeCommands" in fusion.run(fs.commands_script(cmds, target="board"),
+                                           fs.MARK_CMD)["reason"]
     with pytest.raises(ValueError):
         fs.commands_script(cmds, target="design")
 
@@ -771,8 +772,15 @@ class Coll:
 
 
 class Obj:
+    """Records every attempt to set an attribute, as a write to the design."""
+    writes = []
+
     def __init__(self, **k):
         self.__dict__.update(k)
+
+    def __setattr__(self, name, value):
+        Obj.writes.append((self.__dict__.get("name"), name, value))
+        self.__dict__[name] = value
 
 
 class FakeFusion:
@@ -830,7 +838,12 @@ class FakeFusion:
 
         doc = Obj(name="demo " + ("sch" if active == "Schematic" else "brd"),
                   objectType=f"adsk::electron::{active}Document", isModified=False)
-        self.app = Obj(version="2707.1.23", activeDocument=doc, documents=Coll([doc]))
+        self.app = Obj(version="2707.1.23", activeDocument=doc, documents=Coll([doc]),
+                       executeTextCommand=lambda c: self.calls.append(("text", c)))
+        # What would change or save a design, wherever it is called.
+        for obj in (doc, self.sch, self.brd, part, inst, el, sig):
+            for name in ("save", "saveAs", "deleteMe", "activate", "close"):
+                obj.__dict__[name] = lambda *a, n=name: self.calls.append((n, a))
 
     def install(self, monkeypatch):
         adsk = types.ModuleType("adsk")
@@ -844,6 +857,7 @@ class FakeFusion:
             monkeypatch.setitem(sys.modules, name, mod)
 
     def run(self, source, mark):
+        Obj.writes.clear()          # what the fake's own setup set
         ns: dict = {}
         exec(compile(source, "<script>", "exec"), ns)
         buf = io.StringIO()
@@ -871,7 +885,7 @@ def test_supplement_script_logic(monkeypatch, active):
     assert air["length_mm"] == pytest.approx(2.236069) and air["y2_mm"] == 2.0
     assert brd["elements"] == {"U1": [False, True]}
     assert brd["signals"]["SIG"]["total_length_mm"] == 10.0
-    assert fusion.calls == []                           # read-only: nothing was invoked
+    assert fusion.calls == [] and Obj.writes == []      # read-only: nothing invoked or set
     # and the exporter accepts exactly this output
     doc = fx.apply_schematic_supplement(
         {"components": [{"ref": "U1", "populate": False}], "nets": [], "analysis": {}},

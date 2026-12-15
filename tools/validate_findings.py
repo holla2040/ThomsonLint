@@ -26,7 +26,11 @@ Checks performed:
    are not. Advisory only — many rules legitimately won't apply to any given
    design.
 
-Exit code 0 if all hard checks pass, 1 otherwise. Soft warnings do not fail.
+In a flat folder that holds several designs, only the files of the design the
+findings file names count.
+
+Exit code 0 if all hard checks pass, 1 if the findings are rejected, 2 if they
+could not be checked (no such file, not JSON). Soft warnings do not fail.
 """
 
 import argparse
@@ -37,6 +41,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_history  # noqa: E402
 import shared_files  # noqa: E402
 from shared_files import PLACEHOLDERS  # noqa: E402
 
@@ -71,9 +76,47 @@ def schema_validate(findings, hard_errors):
         return
     try:
         schema = load_json(SCHEMA_PATH)
-        jsonschema.validate(findings, schema)
+        problems = sorted(jsonschema.validators.validator_for(schema)(schema).iter_errors(findings),
+                          key=lambda e: [str(p) for p in e.absolute_path])
     except Exception as e:
         hard_errors.append(f"Schema validation failed: {e}")
+        return
+    for e in problems[:20]:
+        hard_errors.append(f"Schema validation failed: {e.json_path}: {e.message[:300]}")
+    if len(problems) > 20:
+        hard_errors.append(f"Schema validation failed: {len(problems) - 20} more problem(s).")
+
+
+def well_formed(findings) -> dict:
+    """The part of a findings document the other checks can read, whatever its
+    shape: a null issue or evidence row, or a number for a text, is left out
+    (the schema check reports it). Entries keep their places, so
+    ``issues[3]`` means the same in every message."""
+    def texts(value):
+        return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+    def entry(value):
+        value = value if isinstance(value, dict) else {}
+        out = {k: v for k, v in value.items() if isinstance(v, str)}
+        out.update({k: texts(value.get(k)) for k in (
+            "component_id", "net_id", "recommended_actions", "kb_references") if k in value})
+        if isinstance(value.get("rule_id"), list):
+            out["rule_id"] = texts(value["rule_id"])
+        rows = value.get("evidence")
+        out["evidence"] = [
+            {k: v for k, v in row.items() if isinstance(v, str)} if isinstance(row, dict) else {}
+            for row in (rows if isinstance(rows, list) else [])]
+        return out
+
+    doc = findings if isinstance(findings, dict) else {}
+    good = {k: v for k, v in doc.items() if isinstance(v, str)}
+    for section in ("issues", "verified_checks", "cross_checks"):
+        rows = doc.get(section)
+        good[section] = [entry(row) for row in (rows if isinstance(rows, list) else [])]
+    docs = doc.get("source_documents")
+    good["source_documents"] = [d for d in (docs if isinstance(docs, list) else [])
+                                if isinstance(d, dict) and isinstance(d.get("path"), str)]
+    return good
 
 
 def iter_findings(findings):
@@ -110,6 +153,36 @@ def list_design_inputs(findings_dir: Path):
     return inputs
 
 
+def other_designs(findings, findings_path: Path, hard_errors) -> set[str]:
+    """Designs in the folder that these findings are not about.
+
+    A flat exports/ may hold several. The findings belong to the one their
+    file (or ``project_name``) names; if that can't be told, say so rather
+    than charge one design with another's files.
+    """
+    files = [p.name for p in findings_path.parent.iterdir()
+             if p.is_file() and "-thomson-export-" in p.name]
+    # A schematic and a board with different names are still one design.
+    if all(sum(n.endswith(f"-thomson-export-{k}.json") for n in files) < 2 for k in ("sch", "brd")):
+        return set()
+    designs = set(run_history.designs_of(files).values())
+    if len(designs) == 1:
+        return set()
+    mine = set()
+    for name in (findings_path.name.removesuffix("-findings.json"), findings.get("project_name")):
+        if name:
+            mine |= run_history.match_design(designs, name)
+    if len(mine) == 1:
+        return designs - mine
+    hard_errors.append(
+        f"The folder holds the exports of {len(designs)} designs ({', '.join(sorted(designs))}) and "
+        + ("these findings name more than one of them" if mine else "none of them is named like "
+           f"{findings_path.name} or its project_name")
+        + ". Name the findings file <design>-findings.json, or keep each design in its own "
+        "exports/<design>/ folder.")
+    return designs
+
+
 BOARD_ONLY_INPUTS = ("-thomson-export-brd.json", "-thomson-export-stack.json",
                      "-thomson-export-drc.json")
 BOARD_IMAGE_MARKERS = ("-img-cu-", "-img-silk-")
@@ -139,11 +212,27 @@ def cites(source: str, name: str) -> bool:
     return re.search(pat, source) is not None
 
 
-def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
+def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings, others=()):
     """Every PDF / sch / brd export in findings_dir must be cited, except, in a
-    partial review, the inputs outside its ``review_scope``."""
+    partial review, the inputs outside its ``review_scope``, and in a folder of
+    several designs, the files of the ``others``."""
+    components = list(load_components(findings_dir, others).values())
     inputs = list_design_inputs(findings_dir)
-    inputs += shared_files.shared_datasheets(findings_dir, load_components(findings_dir).values())
+    owner = run_history.designs_of([p.name for p in inputs])
+    inputs = [p for p in inputs if owner.get(p.name) not in others]
+    if others:
+        # A PDF or a photo doesn't say whose it is: ask for it only if it is
+        # the datasheet of a part this design places.
+        unclear = [p for p in inputs if p.name not in owner
+                   and not any(shared_files.match_quality(p.name, c) for c in components
+                               if c.get("populate") is not False)]
+        inputs = [p for p in inputs if p not in unclear]
+        sources = collect_evidence_sources(findings)
+        unclear = [p.name for p in unclear if not any(cites(s, p.name) for s in sources)]
+        if unclear:
+            warnings.append("In a folder of several designs, not cited and not known to be "
+                            "this design's: " + ", ".join(unclear))
+    inputs += shared_files.shared_datasheets(findings_dir, components)
     if not inputs:
         warnings.append(f"No design inputs (PDF / sch+brd+stack JSON / layer images) found in {findings_dir} — nothing to cross-reference.")
         return [], []
@@ -213,7 +302,9 @@ def check_source_documents_consistency(findings, warnings):
 
     declared_uncited = []
     for d in sorted(declared):
-        if not any(d in c or os.path.basename(d) in c for c in cited):
+        # A whole name, as in check_input_coverage: "different-part.pdf" does
+        # not cite "part.pdf".
+        if not any(cites(c, d) or cites(c, re.split(r"[\\/]", d)[-1]) for c in cited):
             declared_uncited.append(d)
     if declared_uncited:
         warnings.append(
@@ -309,10 +400,14 @@ _CLAIM_END = (rf"(?={_STOP}|\s(?:anywhere|(?:in|on) (?:the |its )?{_PLACE}(?: {_
               rf"(?:{_STOP}|\s(?:and|or)\b))")
 
 
-def load_components(findings_dir: Path) -> dict[str, dict]:
-    """ref -> component, from the schematic export(s) beside the findings."""
+def load_components(findings_dir: Path, others=()) -> dict[str, dict]:
+    """ref -> component, from the schematic export(s) beside the findings,
+    leaving out the ``others``' (two designs may both have an R1)."""
     comps = {}
+    owner = run_history.designs_of([p.name for p in findings_dir.glob("*-thomson-export-*.json")])
     for path in sorted(findings_dir.glob("*-thomson-export-sch.json")):
+        if owner.get(path.name) in others:
+            continue
         raw = path.read_bytes()
         try:
             text = raw.decode("utf-8-sig")
@@ -350,11 +445,11 @@ def _quotes(text: str, value: str) -> bool:
                for p in parts if len(p) > 1)
 
 
-def check_part_data_rules(findings, findings_dir: Path, hard_errors):
+def check_part_data_rules(findings, findings_dir: Path, hard_errors, others=()):
     """Reject issues that break the reviewer's "Part Data" rules (issues #43,
     #44, #46); the written rules alone did not stop them. Expects findings
-    that passed the schema."""
-    comps = load_components(findings_dir)
+    that passed the schema, or went through ``well_formed``."""
+    comps = load_components(findings_dir, others)
 
     def named(text):
         return [r for r in comps if re.search(r"\w", r) and re.search(rf"(?<!\w){re.escape(r)}(?!\w)", text)]
@@ -456,21 +551,26 @@ def main(argv=None):
         print(f"ERROR: findings file not found: {findings_path}", file=sys.stderr)
         return 2
 
-    findings = load_json(findings_path)
+    try:
+        findings = load_json(findings_path)
+    except (OSError, ValueError) as exc:        # bad JSON and bad UTF-8 are ValueErrors
+        print(f"ERROR: {findings_path.name} is not valid JSON, so nothing was checked: {exc}",
+              file=sys.stderr)
+        return 2
     findings_dir = findings_path.parent
 
     hard_errors = []
     warnings = []
 
     schema_validate(findings, hard_errors)
-    schema_ok = not hard_errors
-    cited_inputs, uncited_inputs = check_input_coverage(findings, findings_dir, hard_errors, warnings)
-    if schema_ok:
-        check_web_pages(findings, findings_dir, hard_errors, warnings)
+    findings = well_formed(findings)
+    others = other_designs(findings, findings_path, hard_errors)
+    cited_inputs, uncited_inputs = check_input_coverage(
+        findings, findings_dir, hard_errors, warnings, others)
+    check_web_pages(findings, findings_dir, hard_errors, warnings)
     check_source_documents_consistency(findings, warnings)
     check_field_completeness(findings, hard_errors, warnings)
-    if schema_ok:
-        check_part_data_rules(findings, findings_dir, hard_errors)
+    check_part_data_rules(findings, findings_dir, hard_errors, others)
 
     print(f"\n=== ThomsonLint findings coverage report — {findings_path.name} ===\n")
 

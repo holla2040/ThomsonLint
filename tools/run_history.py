@@ -37,6 +37,14 @@ ALL_KINDS = tuple(GENERATED_PATTERNS)
 EXPORT_DATE_FMT = "%m/%d/%Y %I:%M %p"
 
 
+def write_json(path: Path, doc) -> None:
+    """Write readable JSON, whole or not at all: the text is made before the
+    file is opened. Half a surrogate pair, which UTF-8 can't hold, stays the
+    \\ud83d escape it was."""
+    text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    path.write_bytes(text.encode("utf-8", "backslashreplace"))
+
+
 def now_export_date() -> str:
     """Current local time as ``export_date``, e.g. ``11/30/2026 9:47 PM``."""
     return time.strftime(EXPORT_DATE_FMT).lstrip("0").replace("/0", "/")
@@ -61,40 +69,80 @@ def _file_design(name: str) -> str | None:
     return None
 
 
-def _owned(name: str, key: str) -> bool:
-    """Whether ``name`` is one of design ``key``'s files. Exact: in a shared
-    (legacy flat) folder, ``temp`` must not claim ``temp_sensor_sch-…`` or
-    ``temp-v2_brd-…``."""
-    base = _file_design(name)
-    if base is None:
-        return False
-    if base == key:
-        return True
-    low = base.lower()
-    for suf in _EDITOR_SUFFIXES:
+def safe_name(text: str) -> str:
+    """``text`` as it appears in a folder name: the same rule everywhere, so
+    "Widget (Rev/2)", its files and its folder can be told to belong together."""
+    return "".join(c if (c.isalnum() or c in "-_") else "_" for c in text)
+
+
+# Editor suffixes by the kind of file they belong on.
+_SIDE_SUFFIXES = {"sch": ("schematic", "sch"), "brd": ("board", "brd", "pcb")}
+_SIDES = (("-thomson-export-sch", "sch"), ("-thomson-export-erc", "sch"), ("-img-sch-", "sch"),
+          ("-thomson-export-", "brd"), ("-img-", "brd"))
+
+
+def _strip(base: str, suffixes) -> str:
+    for suf in suffixes:
         for sep in ("_", "-"):
-            tail = sep + suf
-            if low.endswith(tail) and base[: -len(tail)] == key:
-                return True
-    return False
+            if base.lower().endswith(sep + suf) and len(base) > len(sep + suf):
+                return base[: -len(sep + suf)]
+    return base
+
+
+def designs_of(names) -> dict[str, str]:
+    """Which design each generated file in a folder belongs to (file name ->
+    design). Other files are left out.
+
+    ``temp_sch-…`` and ``temp_brd-…`` are both ``temp``. But a design may itself
+    be called ``power-board``: its schematic and board files then share that
+    whole name, or the suffix is on the wrong side, and it is kept.
+    """
+    parsed = {}
+    for name in names:
+        base = _file_design(name)
+        if base is not None:
+            parsed[name] = (base, next((s for marker, s in _SIDES if marker in name), None))
+    sides: dict[str, set] = {}
+    for base, side in parsed.values():
+        sides.setdefault(base, set()).add(side)
+    return {name: base if side is None or {"sch", "brd"} <= sides[base]
+            else _strip(base, _SIDE_SUFFIXES[side])
+            for name, (base, side) in parsed.items()}
+
+
+def match_design(designs, wanted: str, loose: bool = True) -> set[str]:
+    """The ones of ``designs`` that ``wanted`` (a findings file's or project's
+    name) means: the same name, else the same without an editor suffix. With
+    ``loose``, case and characters a folder name can't hold don't matter."""
+    def bare(name):
+        return _strip(name, _EDITOR_SUFFIXES)
+    forms = [lambda n: n]
+    if loose:
+        forms.append(lambda n: safe_name(n).casefold())
+    for form in forms + [lambda n, f=f: f(bare(n)) for f in forms]:
+        hits = {d for d in designs if form(d) == form(wanted)}
+        if hits:
+            return hits
+    return set()
 
 
 def generated_files(out: Path, key: str, kinds=ALL_KINDS) -> list[Path]:
     """This design's generated files directly in ``out`` (plus ``preview/``).
 
-    Only names starting with ``key`` followed by ``-`` or ``_`` count, so a
-    shared (legacy flat) folder never touches another design's files.
+    In a shared (legacy flat) folder another design's files are never
+    touched: ``temp`` claims neither ``temp_sensor_sch-…`` nor ``temp-v2_brd-…``.
     """
     if not out.is_dir():
         return []
-    found: list[Path] = []
-    for kind in kinds:
-        for pat in GENERATED_PATTERNS[kind]:
-            found += [p for p in out.glob(pat) if p.is_file() and _owned(p.name, key)]
-    if "images" in kinds and (out / "preview").is_dir():
-        found += [p for p in (out / "preview").iterdir()
-                  if p.is_file() and _owned(p.name, key)]
-    return sorted(set(found))
+    files = [p for p in out.iterdir() if p.is_file()]
+    preview = [p for p in (out / "preview").iterdir() if p.is_file()] if (
+        "images" in kinds and (out / "preview").is_dir()) else []
+    owner = designs_of({p.name for p in files + preview})
+    mine = match_design(set(owner.values()), key, loose=False)
+    patterns = [pat for kind in kinds for pat in GENERATED_PATTERNS[kind]]
+    return sorted({p for p in files if owner.get(p.name) in mine
+                   and any(p.match(pat) for pat in patterns)}
+                  | {p for p in preview if owner.get(p.name) in mine})
 
 
 def run_stamp(files: list[Path]) -> str:
@@ -207,7 +255,7 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | No
     if base is not None:
         for src in files:
             rel = src.relative_to(out).as_posix()
-            mapping[f"{base}/{rel}"] = f"{base}/history/{stamp}/{rel}"
+            mapping[f"{base}/{rel}"] = f"{base}/history/{dest.name}/{rel}"
     for src in findings:
         target = dest / src.name
         try:
@@ -216,8 +264,7 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | No
             _copy(src, target)                   # not JSON: keep it as it is
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(rewrite_paths(doc, mapping), indent=2,
-                                     ensure_ascii=False) + "\n", encoding="utf-8")
+        write_json(target, rewrite_paths(doc, mapping))
     rendered = set()
     if findings:
         import gen_report   # late: gen_report imports this module

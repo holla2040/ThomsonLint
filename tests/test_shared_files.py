@@ -1,5 +1,6 @@
 """Datasheets and copper.json shared by every design (issue #47)."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -203,27 +204,74 @@ def test_a_bad_shared_copper_json_stops_the_capture(exports):
         fx.copper_configs(exports / "Power")
 
 
+def tree(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+MOVES = {                                   # file, bytes -> what happens to it
+    f"Actuator/{BOOST}": (b"rev A", "move"),
+    f"Actuator/{FUSE}": (b"fuse", "move"),
+    f"Power/{BOOST}": (b"rev B", "stay"),       # another revision: its design keeps it
+    f"Power/{FUSE}": (b"fuse", "remove"),       # the same file again
+    "Power/stackup.pdf": (b"x", "stay"),
+    f"Power/history/s/{FUSE}": (b"old", "none"),
+}
+
+
 def test_collect_moves_without_losing_anything(exports):
+    for name, (data, _) in MOVES.items():
+        put(exports / name, data)
+    before = tree(exports)
+    verb = {"moves": "move", "moved": "move", "removes": "remove", "removed": "remove",
+            "stays": "stay"}
+
+    def decisions(lines):
+        return {re.match(r"\w+: +(.*?\.pdf)", ln).group(1): verb[ln.split(":")[0]] for ln in lines}
+    want = {n: what for n, (_, what) in MOVES.items() if what != "none"}
+    assert decisions(sf.collect(exports)) == want
+    assert tree(exports) == before                                          # a dry run
+    assert decisions(sf.collect(exports, apply=True)) == want
+    after = {n: data for n, (data, what) in MOVES.items() if what in ("stay", "none")}
+    after.update({f"_shared/datasheets/{BOOST}": b"rev A", f"_shared/datasheets/{FUSE}": b"fuse"})
+    assert tree(exports) == after
+    # Again: the two that stay are named, nothing changes.
+    again = sf.collect(exports, apply=True)
+    assert decisions(again) == {f"Power/{BOOST}": "stay", "Power/stackup.pdf": "stay"}
+    assert tree(exports) == after
+
+
+def test_an_interrupted_move_can_be_finished(exports, monkeypatch):
+    for name, (data, _) in MOVES.items():
+        put(exports / name, data)
+    everything = set(tree(exports).values())
+    real, done = sf.shutil.move, []
+
+    def move(src, dst):
+        if done:
+            raise KeyboardInterrupt
+        done.append(real(src, dst))
+    monkeypatch.setattr(sf.shutil, "move", move)
+    with pytest.raises(KeyboardInterrupt):
+        sf.collect(exports, apply=True)
+    assert len(done) == 1 and set(tree(exports).values()) == everything
+    monkeypatch.setattr(sf.shutil, "move", real)
+    sf.collect(exports, apply=True)
+    assert set(tree(exports).values()) == everything
+    assert (exports / "_shared/datasheets" / FUSE).read_bytes() == b"fuse"
+    assert not (exports / "Power" / FUSE).exists()
+
+
+def test_the_command_only_lists_until_told_to_apply(exports, monkeypatch, capsys):
+    monkeypatch.setattr(sf, "REPO_ROOT", exports.parent)
     put(exports / "Power" / FUSE, b"fuse")
-    put(exports / "Actuator" / FUSE, b"fuse")
-    put(exports / "Power" / BOOST, b"rev B")
-    put(exports / "Actuator" / BOOST, b"rev A")
-    put(exports / "Power" / "stackup.pdf")
-    put(exports / "Power/history/s" / FUSE, b"old")
-    before = sorted(p for p in exports.rglob("*") if p.is_file())
-    planned = sf.collect(exports)
-    assert sorted(p for p in exports.rglob("*") if p.is_file()) == before     # dry run
-    done = sf.collect(exports, apply=True)
-    assert [ln.split()[1:2] for ln in planned] == [ln.split()[1:2] for ln in done]
-    shared = exports / "_shared/datasheets"
-    assert (shared / FUSE).read_bytes() == b"fuse"
-    assert not (exports / "Power" / FUSE).exists() and not (exports / "Actuator" / FUSE).exists()
-    # Two revisions: the second stays with its design and overrides there.
-    assert {(shared / BOOST).read_bytes(), (exports / "Power" / BOOST).read_bytes()} == {
-        b"rev A", b"rev B"}
-    assert (exports / "Power/stackup.pdf").is_file()
-    assert (exports / "Power/history/s" / FUSE).read_bytes() == b"old"
-    assert all(ln.startswith("stays") for ln in sf.collect(exports, apply=True))
+    assert sf.main([]) == 0
+    out = capsys.readouterr().out
+    assert f"moves:   Power/{FUSE}" in out and "--apply" in out and tree(exports) == {
+        f"Power/{FUSE}": b"fuse"}
+    assert sf.main(["--apply"]) == 0
+    assert f"moved:   Power/{FUSE}" in capsys.readouterr().out
+    assert tree(exports) == {f"_shared/datasheets/{FUSE}": b"fuse"}
+    assert sf.main([]) == 0 and "No datasheets" in capsys.readouterr().out
 
 
 DENIED = b"<HTML><HEAD>\n<TITLE>Access Denied</TITLE>\n</HEAD>"

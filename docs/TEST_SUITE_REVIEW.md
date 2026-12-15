@@ -1,5 +1,7 @@
 # ThomsonLint test suite review
 
+> **Later audit (15 December 2026).** A review of the suite at f65cf32 ran eleven mutations; eight passed unnoticed. They are caught now, except the one in `run_review.sh`, which has since been removed, and so are the faults it found in the code itself: text like `</script>` emptied the HTML report, malformed findings crashed the validator, and a flat folder charged one design with another's files. New since then: `tests/staging.py` (the files the review pipeline needs, and a table of ways a run can fail), `tests/test_gen_context.py` (both generators compared on changed inputs), the KiCad pin join, every validator rule through the executable, and `.github/workflows/tests.yml`, which runs on Windows and macOS and fails if a tool the tests need is missing. Two strict xfails remain: on a multi-sheet design whose board can't be opened, the capture may reopen the sheet that is already open, because Fusion doesn't say which one that is.
+
 ## Implementation follow-up, 14 December 2026
 
 The review below records the original suite. The follow-up on main at `974ff0e` changes tests and fixtures only. **163 cases collected, 149 passed, 14 strict expected failures, none skipped** on Windows. Run `python -m pytest -q -rx` for the list or `python -m pytest -m xfail --runxfail` to see the underlying failures. Browser checks use installed Chromium, Chrome or Edge with disposable profiles and skip if unavailable.

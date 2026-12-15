@@ -209,3 +209,38 @@ def test_orders_agree_at_0_and_180_and_top_parts_have_one():
     pads, dev, mirror_first = fx.Exporter.place_pads(top, _CONTACTS, {})
     assert mirror_first is True and dev == 0.0
     assert (pads[0]["x_mm"], pads[0]["y_mm"]) == pytest.approx((4.5, 4.0))
+
+
+def test_noisy_positions_still_choose_the_order():
+    el = {"x": 10.0, "y": 20.0, "angle": 90, "mirror": True}
+    # 0.05 mm off the mirror-then-rotate positions of contacts 1 and 2.
+    pads, dev, mirror_first = fx.Exporter.place_pads(
+        el, _CONTACTS, {"1": (9.55, 21.0), "2": (9.5, 18.95)})
+    assert mirror_first is True and dev == pytest.approx(0.05)
+    # The export gives the computed place, not the noise.
+    assert [(p["x_mm"], p["y_mm"]) for p in pads] == [(9.5, 21), (9.5, 19), (12, 20)]
+
+
+def test_positions_that_fit_neither_order_show_it():
+    el = {"x": 10.0, "y": 20.0, "angle": 90, "mirror": True}
+    # On the part's origin: 1.118 mm from contact 1 in either order.
+    pads, dev, mirror_first = fx.Exporter.place_pads(el, _CONTACTS, {"1": (10.0, 20.0)})
+    assert mirror_first is True and dev == pytest.approx(1.1180, abs=1e-3)
+    assert len(pads) == 3
+
+
+def test_unknown_contacts_decide_nothing():
+    el = {"x": 10.0, "y": 20.0, "angle": 90, "mirror": True}
+    for known in ({}, {"99": (0.0, 0.0)}):
+        pads, dev, mirror_first = fx.Exporter.place_pads(el, _CONTACTS, known)
+        assert mirror_first is True and dev == 0.0
+    assert fx.Exporter.place_pads(el, [], {"1": (0, 0)}) == ([], 0.0, True)
+
+
+def test_partly_overlapping_pads_are_counted_once():
+    # x from -1 to 1 and from 0.5 to 2.5: 3.5 mm of a 10 mm wire, not 4.
+    a, b = ("rect", 0.0, 0.0, 2.0, 1.0, 0.0), ("rect", 1.5, 0.0, 2.0, 1.0, 0.0)
+    for shapes in ([a, b], [b, a]):
+        assert fx.on_pad_fraction((-5, 0), (5, 0), shapes) == pytest.approx(0.35)
+    # A round pad of radius 1 at 1.5 reaches from 0.5 to 2.5, too.
+    assert fx.on_pad_fraction((-5, 0), (5, 0), [a, ("circle", 1.5, 0.0, 1.0)]) == pytest.approx(0.35)

@@ -17,8 +17,9 @@ def validate_json(json_file_path, schema_file_path):
         print(f"{label}: SUCCESS")
         return True
     except jsonschema.exceptions.ValidationError as e:
+        # Where and what, not the whole schema and document (issue #33).
         print(f"{label}: FAILURE")
-        print(e)
+        print(f"  {e.json_path}: {e.message[:300]}")
         return False
     except FileNotFoundError:
         print(f"{label}: FAILURE (file not found: {json_file_path} or {schema_file_path})")

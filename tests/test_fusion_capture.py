@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fusion_export as fx
 import gen_report
 import run_review
@@ -211,13 +212,45 @@ def test_capture_and_recovery(mode, tmp_path, monkeypatch):
     elif mode != "interrupted":
         assert not bridge.commands
     assert {p.name for p in out.glob("*.json")} == expected
-    if mode != "interrupted":
-        assert bridge.side == "schematic"
+    assert bridge.side == "schematic"       # also after an interruption
+    if mode == "interrupted":
+        assert bridge.commands == ["EDIT .brd;", "EDIT .S1;"]
+    else:
         _, sch, brd = run_review.detect_project(out.parent, "temp")
         assert (brd is not None) == (mode == "full")
         assert json.loads(sch.read_bytes())["project"]["document"]["unsaved_changes_at_end"] is False
         info = gen_report.collect_design_info(str(out / "temp-findings.json"), "temp")
         assert set(info["files"]) == expected
+
+
+def test_a_failure_on_the_schematic_sends_no_edit(tmp_path):
+    """EDIT .S1 while sheet 1 is open arms the dialog latch."""
+    bridge = Replay()
+    fx.Exporter(bridge).back_to_schematic()
+    assert bridge.commands == []
+    bridge.side = "board"
+    fx.Exporter(bridge).back_to_schematic()
+    assert bridge.commands == ["EDIT .S1;"] and bridge.side == "schematic"
+
+
+def test_a_full_capture_renders_both_editors(tmp_path, monkeypatch):
+    bridge, exp = Replay(), None
+    exp = fx.Exporter(bridge)
+
+    def render(side, tail):
+        def image(prefix, dpi):
+            assert bridge.side == side
+            path = Path(prefix + tail)
+            path.write_bytes(side.encode())
+            return [str(path)]
+        return image
+    monkeypatch.setattr(exp, "images_schematic", render("schematic", "-img-sch-p1.png"))
+    monkeypatch.setattr(exp, "images_board", render("board", "-img-silk-top.png"))
+    out = tmp_path / "exports/temp"
+    fx.cmd_all(exp, fx.build_args(["all", "--out", str(out), "--share", str(tmp_path / "share")]))
+    assert {p.name: p.read_bytes() for p in out.glob("*.png")} == {
+        "temp_sch-img-sch-p1.png": b"schematic", "temp_brd-img-silk-top.png": b"board"}
+    assert bridge.side == "schematic"
 
 
 def test_no_board_capture_with_images(tmp_path, monkeypatch):
@@ -254,6 +287,27 @@ def test_real_schematic_only_export(tmp_path):
     assert [d["role"] for d in info["documents"] if d["role"] != "Design"] == ["Schematic"]
 
 
+def test_every_copper_wire_is_exported_once():
+    """Against Fusion's own rows: totals still agree if a wire is lost from
+    both the segments and the sums."""
+    replay = Replay("board")
+    doc, _ = fx.Exporter(replay).gather_board()
+    rows = lambda key: [r for page in replay.pages["board"][key].values() for r in page["items"]]
+    signals = {s["object_id"]: s["name"] for s in rows("Signal")}
+    copper = {1, 2, 303, 304}       # this board's layers, read off its stackup
+
+    def ends(x1, y1, x2, y2):
+        return tuple(sorted([(round(x1, 4), round(y1, 4)), (round(x2, 4), round(y2, 4))]))
+    want = sorted((signals[w["signal_object_id"]], w["layer"], round(w["width"], 4),
+                   ends(w["x1"], w["y1"], w["x2"], w["y2"]))
+                  for w in rows("Wire") if w["signal_object_id"] in signals
+                  and w["layer"] in copper and not w["poly_pour_object_id"])
+    got = sorted((s["name"], g["layer"], round(g["width_mm"], 4),
+                  ends(g["x1_mm"], g["y1_mm"], g["x2_mm"], g["y2_mm"]))
+                 for s in doc["signals"] for g in s["trace_segments"])
+    assert len(want) > 200 and got == want
+
+
 def test_every_net_exports_its_trace_segments():
     """Per-segment width and layer for every net, not only clock and
     high-speed ones: Codex's review had to read the motor rail's segment
@@ -280,13 +334,15 @@ def test_decoupling_finds_ics_by_their_whole_prefix():
     pages = replay.pages["board"]["Element"]
     for page in pages.values():
         for row in page["items"]:
-            row["name"] = {"U1": "IC1", "C1": "CN1"}.get(row["name"], row["name"])
+            # C3 is U1's nearest capacitor, so a connector there must be noticed.
+            row["name"] = {"U1": "IC1", "C3": "CN1"}.get(row["name"], row["name"])
     doc, _ = fx.Exporter(replay).gather_board()
     rows = doc["analysis"]["decoupling_proximity"]
     before = saved("brd")["analysis"]["decoupling_proximity"]
-    assert "IC1" in {r["ic_ref"] for r in rows}
     assert {r["ic_ref"] for r in rows} == {r["ic_ref"].replace("U1", "IC1") for r in before}
     assert "CN1" not in {r["cap_ref"] for r in rows}
+    pin9, = [r for r in rows if (r["ic_ref"], r["ic_pin"]) == ("IC1", "9")]
+    assert (pin9["cap_ref"], pin9["distance_mm"]) == ("C2", 13.49)      # not CN1 at 2.27
 
 
 def test_kicad_decoupling_goes_by_prefix_too():
@@ -299,3 +355,59 @@ def test_kicad_decoupling_goes_by_prefix_too():
              for r, x in (("IC1", 0), ("CN1", 1), ("C1", 5))]
     rows = kx.compute_decoupling_proximity(parts)
     assert [(r["ic_ref"], r["cap_ref"], r["distance_mm"]) for r in rows] == [("IC1", "C1", 5.0)]
+
+
+def test_a_capture_becomes_one_consistent_report(tmp_path, monkeypatch, capsys):
+    """Offline, end to end: replayed capture, a fixed reviewer's answer, both
+    validators, the visible report and the archive, all of the same run."""
+    import shutil
+    from staging import sample_findings, stage_repo
+    from test_report_browser import run_page
+    stage_repo(tmp_path)
+    for f in ("fusion_export.py", "fusion_bridge.py", "fusion_scripts.py"):
+        shutil.copy2(Path(fx.__file__).parent / f, tmp_path / "tools" / f)
+    bridge = Replay()
+    monkeypatch.setattr(fx, "FusionBridge", lambda host: bridge)
+    import fusion_bridge
+    monkeypatch.setattr(fusion_bridge, "main", lambda argv: 0)
+    real = fx.build_args
+    out = tmp_path / "exports" / "temp"
+    monkeypatch.setattr(fx, "build_args", lambda argv: real(
+        [a for a in argv if not a.startswith("--run-")] + ["--skip-images", "--out", str(out)]))
+    monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(run_review, "find_claude", lambda: "claude")
+    monkeypatch.delenv("THOMSONLINT_NO_CAPTURE", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    def reviewer(cmd, cwd, stdout, env):
+        doc = sample_findings("temp", summary="U1 pin 9 has C3 at 2.27 mm")
+        doc["issues"], doc["cross_checks"] = doc["issues"][:1], []
+        doc["issues"][0]["evidence"] = [{"note": "read", "source": f"exports/temp/{p.name}"}
+                                        for p in sorted(out.glob("*-thomson-export-*.json"))]
+        stdout.write(json.dumps({"result": "ok", "structured_output": doc}).encode())
+        return __import__("types").SimpleNamespace(returncode=0)
+    assert run_review.main([], runner=reviewer) == 0
+    said = capsys.readouterr().out
+    assert "could not check" not in said and "left" not in said.split("[5/6]")[1]
+
+    report, findings = out / "temp-review.html", json.loads(
+        (out / "temp-findings.json").read_text(encoding="utf-8"))
+    runs = [d for d in (out / "history").iterdir()]
+    assert len(runs) == 1
+    exports = sorted(p.name for p in out.glob("*-thomson-export-*.json"))
+    assert len(exports) == 4
+    for name in exports:
+        assert (runs[0] / name).read_bytes() == (out / name).read_bytes()
+    look = """
+return {summary: document.querySelector("#findings .card-summary").innerText,
+        cards: document.querySelectorAll("#findings .card").length,
+        version: document.querySelector("#designVersion").innerText,
+        date: document.querySelector("#reviewDate").innerText};"""
+    live = run_page(report, look)
+    kept = run_page(runs[0] / report.name, look)
+    assert live == kept and live["cards"] == 1
+    assert live["summary"] == "U1 pin 9 has C3 at 2.27 mm"
+    assert "temp sch" in live["version"] and "temp brd" in live["version"]
+    info = gen_report.collect_design_info(str(out / "temp-findings.json"), "temp")
+    assert info["fingerprint"] in live["version"] and "4 export files" in live["version"]
+    assert live["date"] == findings["export_date"]

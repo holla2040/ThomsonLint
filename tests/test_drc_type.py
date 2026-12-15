@@ -28,3 +28,11 @@ def test_other_rows_use_the_measured_numbers():
 
 def test_unknown_type_passes_through():
     assert fx.drc_type_name({"description": "Something New", "type": 9}) == 9
+
+
+def test_consistency_and_missing_fields():
+    assert fx.drc_type_name({"description": "Net differs", "type": 3}) == "consistency"
+    assert fx.drc_type_name({"description": "Wire Stub"}) is None
+    assert fx.drc_type_name({"type": 2}) == "failure"
+    assert fx.drc_type_name({"description": None, "type": 4}) == "airwire"
+    assert fx.drc_type_name({}) is None

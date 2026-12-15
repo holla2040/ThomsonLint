@@ -60,6 +60,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -423,8 +424,32 @@ def active_tab(bridge: FusionBridge) -> dict | None:
     if result.get("success", True):
         for line in (result.get("message") or "").splitlines():
             if line.startswith("THOMSONLINT_TAB "):
-                return json.loads(line[len("THOMSONLINT_TAB "):])
+                try:
+                    tab = json.loads(line[len("THOMSONLINT_TAB "):])
+                except ValueError:
+                    return None
+                return tab if isinstance(tab, dict) else None
     return None
+
+
+def _same_design(tab_name: str | None, design: str) -> bool:
+    """Whether a tab's document name and the design the reads return can be the
+    same: without editor suffix and version, and with the characters a file
+    name can't hold as "_" ("Widget (Rev/2)" is read as "Widget (Rev_2)")."""
+    def plain(name):
+        name = unicodedata.normalize("NFC", (name or "").strip())
+        return re.sub(r'[\\/:*?"<>|]', "_",
+                      re.sub(r" (?:sch|brd)$", "", name, flags=re.I)).strip().casefold()
+    # Only the tab carries a version, and "Power v2" may also just be a name.
+    return plain(design) in (plain(tab_name), plain(re.sub(r" v\d+$", "", (tab_name or "").strip())))
+
+
+def _warn_if_other(tab: dict | None, design: str) -> None:
+    if tab and tab.get("type") in ("fsch", "fbrd") and tab.get("name") and not _same_design(
+            tab["name"], design):
+        print(f"note: the selected tab is '{tab['name']}', but Fusion's reads return "
+              f"'{design}'. Activate the tab of the design you want, then ping again.",
+              file=sys.stderr)
 
 
 def cmd_ping(args) -> int:
@@ -432,21 +457,21 @@ def cmd_ping(args) -> int:
     bridge = _bridge(args)
     try:
         tab = active_tab(bridge)
-        if tab and tab["type"] == "fprj":
-            if not tab["schematics"]:
-                print(f"Connected to Fusion, but the selected design '{tab['name']}' "
+        if tab and tab.get("type") == "fprj":
+            if not tab.get("schematics"):
+                print(f"Connected to Fusion, but the selected design '{tab.get('name')}' "
                       "has no schematic.", file=sys.stderr)
                 return 3
             design = tab["schematics"][0].removesuffix(" sch").strip()
             print(f"OK — Fusion reachable at {bridge.host}; design '{design}', "
-                  f"Electronics Design tab '{tab['name']}' selected (the capture "
+                  f"Electronics Design tab '{tab.get('name')}' selected (the capture "
                   "switches to its schematic).")
             return 0
         if tab is None:
             print("note: could not check which tab is selected; if several designs "
                   "are open, the one named here may not be it.", file=sys.stderr)
-        elif tab["type"] not in ("fsch", "fbrd"):
-            print(f"note: the selected tab '{tab['name']}' is not a schematic, board or "
+        elif tab.get("type") not in ("fsch", "fbrd"):
+            print(f"note: the selected tab '{tab.get('name')}' is not a schematic, board or "
                   "Electronics Design; if several designs are open, the one named here "
                   "may not be the one you want. Select its schematic tab.", file=sys.stderr)
         design = bridge.design_name()
@@ -458,6 +483,7 @@ def cmd_ping(args) -> int:
             if boards:
                 stem = boards[0].get("name", "").replace("\\", "/").rsplit("/", 1)[-1]
                 design = stem.removesuffix(".brd").strip()
+                _warn_if_other(tab, design)
                 print(
                     f"OK — Fusion reachable at {bridge.host}; design '{design}', "
                     "board editor active (sheet count readable once the schematic is active)."
@@ -473,6 +499,7 @@ def cmd_ping(args) -> int:
             file=sys.stderr,
         )
         return 3
+    _warn_if_other(tab, design)
     sheets = bridge.read_all("electronics.Sheet")
     print(f"OK — Fusion reachable at {bridge.host}; design '{design}', {len(sheets)} sheet(s).")
     return 0
@@ -487,10 +514,13 @@ def cmd_eagle(args) -> int:
         print(exc, file=sys.stderr)
         return 2
     # Electron.run returns no echo; report the execute envelope for visibility.
-    ok = result.get("success", True)
     msg = (result.get("message") or "").strip()
+    if not result.get("success", True):
+        print(f"Fusion refused: {args.command} — {result.get('error') or msg or result}",
+              file=sys.stderr)
+        return 4
     print(f"dispatched: {args.command}" + (f" — {msg}" if msg else ""))
-    return 0 if ok else 4
+    return 0
 
 
 def cmd_read(args) -> int:

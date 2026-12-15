@@ -7,6 +7,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
+sys.path.insert(0, str(REPO / "tests"))
 
 import fusion_export as fx  # noqa: E402
 
@@ -47,3 +48,22 @@ def test_sorted_by_sheet_then_top_to_bottom():
     got = fx.schematic_notes(rows, SHEETS)
     assert [n["text"] for n in got] == ["left", "s1 high", "s1 low", "s2", "unknown sheet"]
     assert got[-1]["sheet"] is None
+
+
+def test_a_module_sheet_with_the_same_number_keeps_its_own_notes():
+    sheets = SHEETS + [{"object_id": 30, "number": 1, "module_object_id": 7}]
+    got = fx.schematic_notes([text(1, "in the module", sheet=30, y=5), text(2, "on sheet 1", y=50),
+                              text(3, "on sheet 2", sheet=20)], sheets)
+    assert [(n["sheet"], n["text"]) for n in got] == [
+        (1, "on sheet 1"), (1, "in the module"), (2, "on sheet 2")]
+
+
+def test_a_note_in_a_mil_grid_reaches_the_export_in_mm():
+    """From the raw page through gather_schematic, not through the helper."""
+    from test_fusion_capture import Replay
+    replay = Replay()
+    sheet = replay.pages["schematic"]["Sheet"]["0"]["items"][0]
+    replay.set_rows("Text", [text(1, "Max 6 A", sheet=sheet["object_id"], x=1000, y=2500)])
+    replay.pages["schematic"]["Text"]["0"]["coordinate_unit"] = "mil"
+    assert fx.Exporter(replay).gather_schematic()["notes"] == [
+        {"sheet": sheet["number"], "text": "Max 6 A", "layer": 97, "x_mm": 25.4, "y_mm": 63.5}]

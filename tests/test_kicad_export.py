@@ -247,7 +247,8 @@ def test_geometry():
     check(edges.get("R1", {}).get("nearest_pad") == "1", "nearest pad is R1.1")
     # A pad straddling a straight edge (card-edge finger, castellation) is 0 mm
     # from it, even though no pad corner or segment end touches the other.
-    pad = {"name": "1", "x_mm": 10, "y_mm": 0, "corners": kx._pad_corners(10, 0, 2, 2, 0)}
+    pad = {"name": "1", "x_mm": 10, "y_mm": 0,
+           "corners": [(9, -1), (11, -1), (11, 1), (9, 1)]}    # 2 x 2 mm, by hand
     over = kx.compute_edge_distances([{"ref": "J1", "x_mm": 10, "y_mm": 0, "pads": [pad]}],
                                      {"x1": 0, "y1": 0, "x2": 50, "y2": 30,
                                       "segments": [((0, 0), (50, 0))]})
@@ -349,6 +350,158 @@ def test_arcs_pad_layers_vias_in_pads():
           f"via holes name their pad, got {[h.get('in_pad') for h in holes]}")
 
 
+def _pins(sch):
+    return {n["name"]: [(p["part"], p["pin"]) for p in n["pins"]] for n in sch["nets"]}
+
+
+def _export(root, name):
+    """Run the real CLI; returns {"sch": ..., "brd": ...} of what it wrote."""
+    out = Path(root) / "out"
+    subprocess.run([sys.executable, _EXPORT_PY, str(Path(root) / f"{name}.kicad_pro"),
+                    "-o", str(out)], check=True)
+    return {k: json.loads(f.read_text(encoding="utf-8")) for k in ("sch", "brd")
+            if (f := out / f"{name}-thomson-export-{k}.json").is_file()}
+
+
+# A hierarchical design whose nets each make one point. Pad numbers repeat
+# across parts with different directions: U1.1 is an input, U2.1 an output,
+# R*.1 passive, so a join by pad number alone gives wrong directions.
+_LIB = {"L:BUF": {"1": "input", "2": "input", "3": "output", "4": "power_in",
+                  "5": "power_in", "6": "input", "7": "passive"},
+        "L:DRV": {"1": "output", "2": "bidirectional", "3": "bidirectional", "4": "input",
+                  "5": "power_in", "6": "open_collector"},
+        "Device:R": {"1": "passive", "2": "passive"}}
+_PARTS = {"U1": ("L:BUF", {"1": "ALONE", "2": "DRIVEN", "3": "USB_DP", "4": "RAIL", "5": "GND",
+                           "6": "unconnected-(U1-Pad6)", "7": "unconnected-(U1-Pad7)"}),
+          "U2": ("L:DRV", {"1": "DRIVEN", "2": "USB_DN", "3": "SCK", "4": "PULLED", "5": "RAIL",
+                           "6": "STUB"}),
+          "U3": ("L:BUF", {"1": "TWO_INPUTS", "2": "TWO_INPUTS", "4": "RAIL", "5": "GND"}),
+          "R1": ("Device:R", {"1": "PULLED", "2": "RAIL"}),
+          "R2": ("Device:R", {"1": "SCK", "2": "GND"})}
+_PATHS = {"U1": ["/root"], "U2": ["/root"], "U3": ["/root"]}
+
+JOIN_PINS = {
+    "ALONE": [("U1", "1", "IN")],
+    "DRIVEN": [("U1", "2", "IN"), ("U2", "1", "OUT")],
+    "GND": [("U1", "5", "PWR"), ("U3", "5", "PWR"), ("R2", "2", "PAS")],
+    "PULLED": [("U2", "4", "IN"), ("R1", "1", "PAS")],
+    "RAIL": [("U1", "4", "PWR"), ("U2", "5", "PWR"), ("U3", "4", "PWR"), ("R1", "2", "PAS")],
+    "SCK": [("U2", "3", "IO"), ("R2", "1", "PAS")],
+    "STUB": [("U2", "6", "OC")],
+    "TWO_INPUTS": [("U3", "1", "IN"), ("U3", "2", "IN")],
+    "USB_DN": [("U2", "2", "IO")],
+    "USB_DP": [("U1", "3", "OUT")],
+    "unconnected-(U1-Pad6)": [("U1", "6", "IN")],
+    "unconnected-(U1-Pad7)": [("U1", "7", "PAS")],
+}
+JOIN_ANALYSIS = {
+    # RAIL: only its power symbol says it is a supply.
+    "power_nets": ["RAIL"],
+    "ground_nets": ["GND"],
+    "differential_pairs": [{"positive": "USB_DP", "negative": "USB_DN", "interface": "USB"}],
+    "clock_nets": ["SCK"],
+    # An input left open floats, also when KiCad calls the pad unconnected. One
+    # with a driver or a pull does not.
+    "floating_inputs": [{"part": "U1", "pin": "1"}, {"part": "U1", "pin": "6"},
+                        {"part": "U3", "pin": "1"}, {"part": "U3", "pin": "2"}],
+    "single_pin_nets": ["ALONE", "STUB", "USB_DN", "USB_DP"],
+}
+JOIN_CLASSES = {"USB_DP": "USB90", "USB_DN": "USB90", "SCK": "FAST", "RAIL": "POWER"}
+
+
+def _join_project(root, kicad):
+    nets = sorted({n for _, pads in _PARTS.values() for n in pads.values()})
+    ref = (lambda n: f'(net {nets.index(n) + 1} "{n}")') if kicad == 9 else (
+        lambda n: f'(net "{n}")')
+    board = ['(kicad_pcb (version %d) (generator "pcbnew")' % (20241229 if kicad == 9 else 20260206)]
+    if kicad == 9:
+        board += ['(net 0 "")'] + [f'(net {i} "{n}")' for i, n in enumerate(nets, 1)]
+    for i, (part, (_, pads)) in enumerate(_PARTS.items()):
+        board.append(f'(footprint "F" (layer "F.Cu") (at {10 * i} 0 0) (property "Reference" "{part}")'
+                     + "".join(f'(pad "{p}" smd rect (at {p} 0) (size 0.5 0.5) {ref(n)})'
+                               for p, n in pads.items()) + ")")
+    (root / "join.kicad_pcb").write_text("\n".join(board) + ")", encoding="utf-8")
+
+    def symbol(lib, paths):
+        rows = "".join(f'(path "{p}" (reference "{r}") (unit 1))' for p, r in paths)
+        # Instances of another project sharing the sheet must not add parts.
+        rows += ')(project "other" (path "/zzz" (reference "R99") (unit 1))'
+        return (f'(symbol (lib_id "{lib}") (property "Value" "v") (property "Footprint" "X:F")'
+                f'(instances (project "join" {rows})))')
+    lib = "".join(f'(symbol "{name}" (symbol "{name.split(":")[1]}_1_1"' + "".join(
+        f'(pin {kind} line (name "~") (number "{n}"))' for n, kind in pins.items()) + "))"
+        for name, pins in _LIB.items())
+    power = ('(symbol (lib_id "power:RAIL") (property "Value" "RAIL") (instances '
+             '(project "join" (path "/root" (reference "#PWR01") (unit 1)))))')
+    sheets = "".join(f'(sheet (uuid {u}) (property "Sheetname" "{u}") '
+                     f'(property "Sheetfile" "pull.kicad_sch"))' for u in ("s1", "s2"))
+    (root / "join.kicad_sch").write_text(
+        f'(kicad_sch (uuid root) (lib_symbols {lib}) {power}'
+        + "".join(symbol(_PARTS[r][0], [(p, r) for p in paths]) for r, paths in _PATHS.items())
+        + sheets + ")", encoding="utf-8")
+    # One sheet file used twice: one symbol, two parts.
+    (root / "pull.kicad_sch").write_text(
+        '(kicad_sch (uuid pull) ' + symbol("Device:R", [("/root/s1", "R1"), ("/root/s2", "R2")])
+        + ")", encoding="utf-8")
+    (root / "join.kicad_pro").write_text(json.dumps({"net_settings": {
+        "classes": [{"name": "Default"}, {"name": "USB90"}, {"name": "FAST"}, {"name": "POWER"}],
+        "netclass_assignments": {"RAIL": ["POWER"]},
+        "netclass_patterns": [{"netclass": "USB90", "pattern": "USB_D*"},
+                              {"netclass": "FAST", "pattern": "/SCK"},
+                              {"netclass": "FAST", "pattern": "RAIL"}]}}), encoding="utf-8")
+
+
+def _check_join(kicad):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        _join_project(root, kicad)
+        made = _export(root, "join")
+        sch = made["sch"]
+        check(sorted(c["ref"] for c in sch["components"]) == ["R1", "R2", "U1", "U2", "U3"],
+              "a sheet used twice gives both its parts, and no other project's")
+        check(sch["project"]["sheets_count"] == 3, "root plus the sheet used twice")
+        nets = {n["name"]: n for n in sch["nets"]}
+        got = {k: [(p["part"], p["pin"], p["direction"]) for p in n["pins"]] for k, n in nets.items()}
+        for name in sorted(set(JOIN_PINS) | set(got)):
+            check(got.get(name) == JOIN_PINS.get(name),
+                  f"KiCad {kicad} {name}: {JOIN_PINS.get(name)}, got {got.get(name)}")
+        # KiCad 10 numbers nets by first use, so only the content is compared.
+        analysis = {k: sorted(v, key=str) for k, v in sch["analysis"].items()}
+        for key, want in JOIN_ANALYSIS.items():
+            check(analysis[key] == sorted(want, key=str),
+                  f"KiCad {kicad} {key}: {want}, got {analysis[key]}")
+        check({k: n["class"] for k, n in nets.items()} == {
+            k: JOIN_CLASSES.get(k, "Default") for k in JOIN_PINS},
+            f"net classes from the project file, got { {k: n['class'] for k, n in nets.items()} }")
+        check((nets["USB_DP"]["diff_pair_partner"], nets["USB_DN"]["diff_pair_partner"],
+               nets["SCK"]["diff_pair_partner"]) == ("USB_DN", "USB_DP", None), "pair partners")
+
+
+def test_pins_join_the_board_kicad9():
+    _check_join(9)
+
+
+def test_pins_join_the_board_kicad10():
+    _check_join(10)
+
+
+def test_schematic_only_and_board_only_cli():
+    for missing, kind in ((".kicad_pcb", "sch"), (".kicad_sch", "brd")):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _join_project(root, 10)
+            (root / f"join{missing}").unlink()
+            made = _export(root, "join")
+            check(list(made) == [kind], f"without {missing} only the {kind} export, got {list(made)}")
+            if kind == "sch":
+                # No board, no netlist: none invented.
+                check(len(made[kind]["components"]) == 5 and made[kind]["nets"] == [],
+                      "parts without nets")
+            else:
+                check({c["ref"] for c in made[kind]["components"]} == set(_PARTS),
+                      "every footprint on the board")
+
+
 def test_schematic_and_board_cli():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -369,20 +522,33 @@ def test_schematic_and_board_cli():
         part, = sch["components"]
         check((part["ref"], part["package"], part["populate"]) == ("R1", "R_0603", False),
               "schematic resolves reference, package and DNP")
-        check({n["name"] for n in sch["nets"]} == {"GND", "VCC"}, "board nets reach schematic")
+        check(_pins(sch) == {"GND": [("R1", "2")], "VCC": [("R1", "1")]},
+              f"each net names its pins, got {_pins(sch)}")
         vcc = next(s for s in board["signals"] if s["name"] == "VCC")
         check(vcc["trace_length_mm"] == 20 and vcc["via_count"] == 1, "CLI writes VCC routing")
 
 
+def test_every_net_has_trace_segments():
+    print("Trace segments on every net (not only high-speed):")
+    # A second routed net with its own width, layer and geometry.
+    brd = kx.build_board_json(_parse(KICAD9_PCB.replace(
+        '  (via ', '  (segment (start 1 2) (end 4 6) (width 0.4) (layer "B.Cu") (net 1))\n  (via ')))
+    gnd, = {s["name"]: s for s in brd["signals"]}["GND"]["trace_segments"]
+    check((gnd["x1_mm"], gnd["y1_mm"], gnd["x2_mm"], gnd["y2_mm"]) == (1, 2, 4, 6)
+          and (gnd["width_mm"], gnd["layer"], gnd["length_mm"]) == (0.4, "B.Cu", 5),
+          f"GND has its own segment, got {gnd}")
+    vcc = {s["name"]: s for s in brd["signals"]}["VCC"]
+    check(len(vcc.get("trace_segments", [])) == 2,
+          f"VCC (a plain power net) has both segments, got {vcc.get('trace_segments')}")
+    check(all(g["width_mm"] == 0.25 and g["layer"] for g in vcc.get("trace_segments", [])),
+          "each segment carries its width and layer")
+
+
 def main():
-    test_kicad9()
-    test_kicad10()
-    test_pad_transform()
-    test_classification_and_nets()
-    test_geometry()
-    test_arcs_pad_layers_vias_in_pads()
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
     print()
-    test_schematic_and_board_cli()
     if _failures:
         print(f"FAILED ({len(_failures)} check(s))")
         sys.exit(1)
@@ -391,13 +557,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-def test_every_net_has_trace_segments():
-    print("Trace segments on every net (not only high-speed):")
-    brd = kx.build_board_json(_parse(KICAD9_PCB))
-    vcc = {s["name"]: s for s in brd["signals"]}["VCC"]
-    check(len(vcc.get("trace_segments", [])) == 2,
-          f"VCC (a plain power net) has both segments, got {vcc.get('trace_segments')}")
-    check(all(g["width_mm"] == 0.25 and g["layer"] for g in vcc.get("trace_segments", [])),
-          "each segment carries its width and layer")

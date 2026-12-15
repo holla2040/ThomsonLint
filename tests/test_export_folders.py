@@ -76,7 +76,9 @@ def test_snapshot_copies_the_whole_run_and_leaves_the_folder_as_is(tmp_path):
     out = tmp_path / "exports" / "comet"
     _run(out)
     _touch(out / "comet-review.html", "<html>")   # a report without findings
-    before = sorted(p.relative_to(out) for p in out.rglob("*"))
+    contents = lambda: {p.relative_to(out): p.read_bytes() for p in out.rglob("*")
+                        if p.is_file() and "history" not in p.parts}
+    before = contents()
 
     dest = rh.snapshot_run(out, "comet")
 
@@ -85,8 +87,10 @@ def test_snapshot_copies_the_whole_run_and_leaves_the_folder_as_is(tmp_path):
         assert (dest / n).is_file(), n
     assert not list(dest.rglob("*.pdf"))            # one copy, in the export folder
     assert (dest / "preview" / "comet_sch-img-sch-p1.png").is_file()
-    after = sorted(p.relative_to(out) for p in out.rglob("*") if "history" not in p.parts)
-    assert after == before                          # copied, not moved
+    assert contents() == before                     # copied, not moved or changed
+    for rel, data in before.items():
+        if rel.suffix != ".pdf" and not rel.name.endswith(("-findings.json", "-review.html")):
+            assert (dest / rel).read_bytes() == data
 
 
 def test_snapshot_needs_an_export_unless_the_capture_asks(tmp_path):
@@ -132,17 +136,6 @@ def test_clear_only_the_kinds_this_verb_rewrites(tmp_path):
     pdf = _touch(out / PDF)
     rh.clear_generated(out, "d", fx.ARCHIVE_KINDS["brd"])
     assert sch.is_file() and pdf.is_file() and not brd.exists() and not rep.exists()
-
-
-def test_flat_folder_never_touches_other_designs(tmp_path):
-    flat = tmp_path / "exports"
-    mine = _touch(flat / "temp_sch-thomson-export-sch.json", _export())
-    other = _touch(flat / "temperature-thomson-export-sch.json", _export())
-    other2 = _touch(flat / "comet_sch-thomson-export-sch.json", _export())
-    dest = rh.snapshot_run(flat, "temp")
-    assert sorted(p.name for p in dest.iterdir()) == [mine.name]
-    assert rh.clear_generated(flat, "temp", ("sch",)) == [mine]
-    assert other.is_file() and other2.is_file()
 
 
 def test_history_report_points_at_its_own_run(tmp_path):
@@ -546,10 +539,8 @@ def test_board_check_exhausts_delayed_parent(monkeypatch):
 def test_unknown_board_status_does_not_request_creation(monkeypatch):
     monkeypatch.setattr(fx.time, "sleep", lambda seconds: None)
     bridge = BoardCheckBridge(["fsch"], lag=100)
-    try:
+    with pytest.raises(fx.CaptureError, match="could not tell whether this design has a board"):
         fx.Exporter(bridge).ensure_board()
-    except (fx.CaptureError, fx.NoBoardError):
-        pass
     assert not bridge.commands
 
 

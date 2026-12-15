@@ -5,4 +5,5 @@ jsonschema
 Pillow
 # Everything else (fusion_bridge, kicad-export, gen_context, run_review) is
 # standard library only.
-# Development: the tests in tests/ also need pytest (pip install pytest).
+# Development: the tests in tests/ also need pytest (pip install pytest); some
+# need bash, Node or a browser and skip without them (see CLAUDE.md, Tests).

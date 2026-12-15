@@ -25,11 +25,14 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
+sys.path.insert(0, str(REPO / "tests"))
 
 import fusion_bridge as fb  # noqa: E402
 import fusion_export as fx  # noqa: E402
 import gen_context  # noqa: E402
 import run_review  # noqa: E402
+from staging import (EARLIER, FAILURES, as_bytes, check_failure, sample_findings,  # noqa: E402
+                     stage_design, stage_repo)  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +146,7 @@ class FakeBridge:
         return {"success": True}
 
 
+@pytest.mark.platform_only
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows path check")
 def test_image_commands_native_windows(tmp_path):
     share = tmp_path / "Share Dir" / "exports"
@@ -195,17 +199,8 @@ def test_stage_ulps_native(tmp_path, capsys):
 # validate_json.py / gen_context.py
 # ---------------------------------------------------------------------------
 
-def _copy_repo_subset(dst: Path) -> None:
-    for rel in ("validate_json.py", "ontology/ontology.json", "examples/examples.json",
-                "tests/ontology_schema.json", "tests/examples_schema.json",
-                "tests/findings_schema.json", "tests/sample_findings.json",
-                "tools/gen_report.py", "tools/run_history.py", "tools/gen_context.py",
-                "tools/run_review.py",
-                "docs/REVIEWER_INSTRUCTIONS.md",
-                "docs/AI_Hardware_Design_Review_KnowledgeBase.md"):
-        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(REPO / rel, dst / rel)
-    (dst / "exports").mkdir()
+_copy_repo_subset = stage_repo
+_sample_findings = sample_findings
 
 
 def _validate(cwd: Path) -> subprocess.CompletedProcess:
@@ -227,6 +222,7 @@ def test_validate_json_exit_codes(tmp_path):
     onto.write_text(json.dumps(doc), encoding="utf-8")
     bad = _validate(tmp_path)
     assert bad.returncode != 0 and "failed validation" in bad.stdout
+    assert "$: 'rules' is a required property" in bad.stdout and "$schema" not in bad.stdout
     assert "Traceback" not in bad.stderr
 
     onto.write_text("{ not json", encoding="utf-8")
@@ -285,11 +281,10 @@ def test_validate_json_one_line_and_only(tmp_path):
     assert "Validating sample_findings.json: SUCCESS" in r.stdout
 
 
-def _run_pipeline(tmp_path, monkeypatch, envelope: dict | bytes, rc: int = 0,
+def _run_pipeline(tmp_path, monkeypatch, envelope, rc: int = 0,
                   argv=None, write_findings=None, existing=None, overrides=None):
     _copy_repo_subset(tmp_path)
-    (tmp_path / "exports" / "demo-thomson-export-sch.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "exports" / "demo-thomson-export-brd.json").write_text("{}", encoding="utf-8")
+    stage_design(tmp_path)
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(run_review, "find_claude", lambda: "claude-fake")
     monkeypatch.delenv("THOMSONLINT_MODEL", raising=False)
@@ -298,16 +293,19 @@ def _run_pipeline(tmp_path, monkeypatch, envelope: dict | bytes, rc: int = 0,
         monkeypatch.setenv(name, value)
     path = tmp_path / "exports" / "demo-findings.json"
     if existing:
-        path.write_text(json.dumps(existing), encoding="utf-8")
+        path.write_bytes(as_bytes(existing))
     calls = []
 
     def runner(cmd, cwd, stdout, env):
         calls.append(cmd)
         # The reviewer's ``python`` is this interpreter (issue #38).
         assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
-        stdout.write(envelope if isinstance(envelope, bytes) else json.dumps(envelope).encode("utf-8"))
-        if write_findings:
-            path.write_text(json.dumps(write_findings), encoding="utf-8")
+        assert not path.exists()        # an earlier review can't pass for this one
+        stdout.write(as_bytes(envelope))
+        if write_findings is not None:
+            path.write_bytes(as_bytes(write_findings))
+        if isinstance(rc, BaseException):
+            raise rc
         return SimpleNamespace(returncode=rc)
 
     cwd = os.getcwd()
@@ -316,12 +314,6 @@ def _run_pipeline(tmp_path, monkeypatch, envelope: dict | bytes, rc: int = 0,
     finally:
         os.chdir(cwd)
     return result, calls
-
-
-def _sample_findings(project="demo"):
-    doc = json.loads((REPO / "tests" / "sample_findings.json").read_text(encoding="utf-8"))
-    doc["project_name"] = project
-    return doc
 
 
 def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
@@ -355,6 +347,9 @@ def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
     assert flags["--max-budget-usd"] == "10"
     assert "--no-session-persistence" in cmd
     assert "Review done" in out
+    # Every check really ran, and found nothing: a missing validator is only a
+    # warning, so its absence must be asserted.
+    assert "WARNING" not in out and "could not check" not in out
     # Findings recovered from structured_output, validated, report rendered.
     findings = json.loads((tmp_path / "exports" / "demo-findings.json")
                           .read_text(encoding="utf-8"))
@@ -365,11 +360,149 @@ def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
             == (REPO / "review_instructions.txt").read_bytes())
 
 
-def test_run_review_prints_problems_left_and_still_reports(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(run_review, "coverage_problems", lambda p: ["LEFT: " + p.name])
-    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": _sample_findings()})
-    assert rc == 0 and "LEFT: demo-findings.json" in capsys.readouterr().out
+def test_one_wrong_citation_is_named_and_still_reported(tmp_path, monkeypatch, capsys):
+    doc = _sample_findings()
+    hits = [ev for s in ("issues", "verified_checks", "cross_checks") for f in doc[s]
+            for ev in f["evidence"] if "demo-thomson-export-brd.json" in ev["source"]]
+    for ev in hits:
+        ev["source"] = ev["source"].replace("demo-thomson-export-brd", "other-thomson-export-brd")
+    assert hits
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": doc})
+    out = capsys.readouterr().out
+    assert rc == 0 and "left 1 problem(s)" in out
+    assert "not cited in any evidence.source: demo-thomson-export-brd.json." in out
     assert (tmp_path / "exports" / "demo-review.html").is_file()
+
+
+def test_a_missing_validator_is_said_not_hidden(tmp_path, monkeypatch, capsys):
+    """The intended fallback: the report is still made, with a warning."""
+    real = run_review.coverage_problems
+
+    def without(findings):
+        (tmp_path / "tools" / "validate_findings.py").unlink()
+        return real(findings)
+    monkeypatch.setattr(run_review, "coverage_problems", without)
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": _sample_findings()})
+    assert rc == 0 and "could not check the findings" in capsys.readouterr().out
+    assert (tmp_path / "exports" / "demo-review.html").is_file()
+
+
+@pytest.mark.parametrize("had_earlier", [True, False])
+@pytest.mark.parametrize("name", FAILURES)
+def test_a_failed_run_keeps_the_last_valid_findings(tmp_path, monkeypatch, capsys, name, had_earlier):
+    how, code, says, rejected = FAILURES[name]
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, how.get("envelope", {"result": "x"}),
+                          rc=how.get("rc", 0), write_findings=how.get("writes"),
+                          existing=EARLIER if had_earlier else None)
+    out = capsys.readouterr().out
+    assert rc == code and says in out and "nothing was reported" in out
+    check_failure(tmp_path / "exports", had_earlier, rejected)
+
+
+def test_ctrl_c_puts_the_last_valid_findings_back(tmp_path, monkeypatch):
+    with pytest.raises(KeyboardInterrupt):
+        _run_pipeline(tmp_path, monkeypatch, {}, rc=KeyboardInterrupt(), write_findings='{"half": ',
+                      existing=EARLIER)
+    check_failure(tmp_path / "exports", True, ['{"half": '])
+
+
+def test_good_structured_output_replaces_a_bad_file(tmp_path, monkeypatch, capsys):
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {
+        "structured_output": _sample_findings(summary="In the envelope")}, write_findings='{"half": ')
+    assert rc == 0 and "structured output instead" in capsys.readouterr().out
+    assert "In the envelope" in (tmp_path / "exports/demo-review.html").read_text(encoding="utf-8")
+    assert (tmp_path / "exports/demo-findings.json.rejected").is_file()
+
+
+def test_half_a_surrogate_pair_is_kept_not_fatal(tmp_path, monkeypatch):
+    """JSON can hold one, UTF-8 can't: writing it used to cut the file short."""
+    doc = _sample_findings(summary="broken \ud83d emoji")
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": doc})
+    assert rc == 0
+    saved = json.loads((tmp_path / "exports/demo-findings.json").read_text(encoding="utf-8"))
+    assert saved["issues"][0]["summary"] == "broken \ud83d emoji"
+    assert saved["verified_checks"] == doc["verified_checks"] and saved["export_date"]
+
+
+def test_a_killed_run_is_recovered_by_the_next(tmp_path, monkeypatch):
+    def killed_before(dst):
+        stage_repo(dst)
+        (dst / "exports/demo-findings.json.previous").write_bytes(EARLIER)
+        (dst / "exports/demo-findings.json").write_text('{"half": ', encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_copy_repo_subset", killed_before)
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {}, rc=3)
+    assert rc == 3
+    check_failure(tmp_path / "exports", True, ['{"half": '])
+
+
+def test_a_missing_package_is_named_before_anything_is_spent(tmp_path, monkeypatch, capsys):
+    def without_jsonschema(dst):
+        stage_repo(dst)
+        (dst / "jsonschema.py").write_text(
+            "raise ModuleNotFoundError(\"No module named 'jsonschema'\")\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_copy_repo_subset", without_jsonschema)
+    rc, calls = _run_pipeline(tmp_path, monkeypatch, {}, write_findings=_sample_findings())
+    out = capsys.readouterr().out
+    assert rc == 1 and not calls and "requirements.txt" in out and "jsonschema" in out
+
+
+def test_another_designs_bad_findings_do_not_matter(tmp_path, monkeypatch, capfd):
+    def with_other(dst):                                        # issue #33
+        stage_repo(dst)
+        (dst / "exports/Other").mkdir()
+        (dst / "exports/Other/Other-findings.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_copy_repo_subset", with_other)
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {}, write_findings=_sample_findings())
+    out = capfd.readouterr().out
+    assert rc == 0 and "Validating demo-findings.json: SUCCESS" in out and "Other" not in out
+
+
+def test_ending_a_run_twice_does_no_harm(tmp_path):
+    findings = tmp_path / "d-findings.json"
+    for earlier in (b"good", None):
+        if earlier:
+            findings.write_bytes(earlier)
+        run_review.start(findings)
+        findings.write_bytes(b"bad")
+        for _ in range(2):
+            run_review.abandon(findings)
+            assert (findings.read_bytes() if findings.exists() else None) == earlier
+        findings.unlink(missing_ok=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "d-findings.json.rejected", "d-findings.json.rejected-2"]
+
+
+def test_every_problem_left_is_listed(tmp_path, monkeypatch, capsys):
+    doc = _sample_findings()
+    for issue in doc["issues"][:2]:
+        issue["description"] = " "
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": doc})
+    out = capsys.readouterr().out
+    assert rc == 0 and "left 2 problem(s)" in out
+    assert "issues[0]" in out and "issues[1]" in out
+
+
+def test_nothing_is_spent_if_the_review_could_not_be_checked(tmp_path, monkeypatch, capsys):
+    def breaks(dst):
+        stage_repo(dst)
+        (dst / "examples/examples.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_copy_repo_subset", breaks)
+    rc, calls = _run_pipeline(tmp_path, monkeypatch, {}, existing=EARLIER)
+    out = capsys.readouterr().out
+    assert rc == 1 and not calls and "own files don't validate" in out
+    assert (tmp_path / "exports/demo-findings.json").read_bytes() == EARLIER
+
+
+def test_a_failed_report_is_not_a_success(tmp_path, monkeypatch):
+    def breaks(dst):
+        stage_repo(dst)
+        (dst / "tools/gen_report.py").write_text("import sys; sys.exit(5)\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_copy_repo_subset", breaks)
+    with pytest.raises(SystemExit) as stop:
+        _run_pipeline(tmp_path, monkeypatch, {}, write_findings=_sample_findings(summary="New"),
+                      existing=EARLIER)
+    assert stop.value.code == 5
+    assert b"New" in (tmp_path / "exports/demo-findings.json").read_bytes()
 
 
 def test_findings_written_before_an_early_stop_are_reported(tmp_path, monkeypatch, capsys):
@@ -379,8 +512,26 @@ def test_findings_written_before_an_early_stop_are_reported(tmp_path, monkeypatc
     assert rc == 1 and "stopped early" in capsys.readouterr().out
     assert (tmp_path / "exports" / "demo-review.html").is_file()
     # Findings from an earlier run are not this run's.
-    rc, _ = _run_pipeline(tmp_path / "b", monkeypatch, {}, rc=1, existing=_sample_findings())
+    old = _sample_findings()
+    rc, _ = _run_pipeline(tmp_path / "b", monkeypatch, {}, rc=1, existing=old)
     assert rc == 1 and not (tmp_path / "b" / "exports" / "demo-review.html").exists()
+    assert (tmp_path / "b/exports/demo-findings.json").read_bytes() == json.dumps(old).encode()
+
+
+def test_the_report_named_at_the_end_exists(tmp_path, monkeypatch, capsys):
+    # gen_report makes the name safe for a file; the closing line must follow.
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {}, write_findings=dict(
+        _sample_findings(), project_name="demo board/2"))
+    named = capsys.readouterr().out.split("open '")[1].split("'")[0]
+    assert rc == 0 and (tmp_path / named).is_file()
+
+
+def test_a_bad_envelope_does_not_lose_written_findings(tmp_path, monkeypatch, capsys):
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, b"{bad", existing=_sample_findings(),
+                          write_findings=_sample_findings(summary="Paid for"))
+    out = capsys.readouterr().out
+    assert rc == 0 and "using the findings file" in out
+    assert "Paid for" in (tmp_path / "exports/demo-review.html").read_text(encoding="utf-8")
 
 
 def test_reviewer_may_run_the_validator():
@@ -434,9 +585,8 @@ def test_run_review_stops_on_invalid_findings(tmp_path, monkeypatch, capsys):
     bad = _sample_findings()
     del bad["issues"]
     envelope = {"result": "x", "structured_output": bad}
-    with pytest.raises(SystemExit) as exc:
-        _run_pipeline(tmp_path, monkeypatch, envelope)
-    assert exc.value.code != 0
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, envelope)
+    assert rc != 0
     assert not (tmp_path / "exports" / "demo-review.html").exists()
 
 
@@ -598,21 +748,20 @@ def test_no_capture_does_not_publish_stale_findings(tmp_path, monkeypatch):
     doc = _sample_findings()
     doc["issues"][0]["summary"] = "Fresh response"
     rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": doc}, existing=_sample_findings())
-    report = tmp_path / "exports/demo-review.html"
-    if rc:
-        assert not report.exists()
-    else:
-        assert "Fresh response" in report.read_text(encoding="utf-8")
+    assert rc == 0
+    saved = json.loads((tmp_path / "exports/demo-findings.json").read_text(encoding="utf-8"))
+    assert saved["issues"][0]["summary"] == "Fresh response"
+    assert "Fresh response" in (tmp_path / "exports/demo-review.html").read_text(encoding="utf-8")
 
 
 def test_malformed_envelope_and_missing_output_stop(tmp_path, monkeypatch, capsys):
     rc, _ = _run_pipeline(tmp_path, monkeypatch, b"{bad")
     assert rc == 1 and "not valid JSON" in capsys.readouterr().out
     assert not (tmp_path / "exports/demo-review.html").exists()
-    with pytest.raises(SystemExit) as error:
-        _run_pipeline(tmp_path / "missing", monkeypatch, {})
-    assert error.value.code != 0
+    rc, _ = _run_pipeline(tmp_path / "missing", monkeypatch, {})
+    assert rc == 1 and "produced no findings" in capsys.readouterr().out
     assert not (tmp_path / "missing/exports/demo-review.html").exists()
+    assert not (tmp_path / "missing/exports/demo-findings.json").exists()
 
 
 def test_run_review_scope_brd_needs_a_board(tmp_path, monkeypatch, capsys):
