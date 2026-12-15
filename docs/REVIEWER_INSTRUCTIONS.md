@@ -293,7 +293,14 @@ Every row must set `source`. The validator (see closing step) cross-references `
 
 **Never embed parameter tables in the `description` string.** They will not render correctly and the validator cannot count them. Use `evidence[]`.
 
-**Write `description` as short paragraphs separated by a blank line** (`\n\n` in the JSON): first what the circuit is for and what the design intends, then the facts in this design, then the consequence. The report shows each paragraph separately, so a reader who is not an electrical engineer can follow it one step at a time. Calculations go in evidence rows (Part Data rule 8), not here. Name a sheet ("the note on sheet 2") only when the design has more than one.
+**Give each issue one problem, and state it in the `summary` as one plain sentence** that makes sense without opening the card: what is wrong, and where. Leave the details and the reasoning to the description. Problems that need different kinds of fix, or have different consequences, are separate issues. Several small mistakes of the same kind with the same consequence (e.g. notes that name the wrong part) stay in one issue: the summary says which or how many, and what they share, and the description lists them.
+
+**Write `description` as short paragraphs separated by a blank line** (`\n\n` in the JSON): first what this circuit is for and what the design intends, then the facts in this design, then the consequence. Start with this circuit, not a general remark about why such things matter. The report shows each paragraph separately, so a reader who is not an electrical engineer can follow it one step at a time. Calculations go in evidence rows (Part Data rule 8), not here. Name a sheet ("the note on sheet 2") only when the design has more than one.
+
+When an issue lists several mistakes, the facts paragraph has one line per mistake (`\n- ` in the JSON), each saying what the note or label says, what the design has, and what is wrong. Give `recommended_actions` one entry per line, in the same order. For example:
+
+*   Unclear: `"summary": "Some notes disagree with the netlist: the fan note names Q4 where FAN_PWM is on Q2, and the LED note lists a part that is elsewhere."`
+*   Clear: `"summary": "The fan and LED notes each name the wrong part."`, with `"description": "Q2 switches the fan and R12 sets the LED current. A note beside each circuit should name the part that does it.\n\n- Fan note: says Q4 drives the fan. FAN_PWM goes to Q2, and Q4 switches the heater. The note should name Q2.\n- LED note: says R8 sets the LED current. R12 is in series with the LED, and R8 is a pull-up. The note should name R12.\n\nThe circuit works as drawn, but someone testing it from the notes would probe the wrong parts."`
 
 ### Structured Findings Output
 
