@@ -226,17 +226,19 @@ _GONE = (r"(?:missing|unavailable|not (?:present|available|found|captured|provid
          r"|on file|(?:included )?in (?:the )?(?:folder|exports?))"
          r"|(?:has|have) not been (?:captured|fetched|downloaded|found|provided)"
          r"|(?:could not|cannot|can't) be (?:fetched|downloaded|found|retrieved|obtained))")
+# The complaint must open the summary (or follow "but" and name the part): a design problem may
+# end with "; datasheet not available", as Part Data rule 2 asks.
 DATASHEET_FILE_ISSUE = [re.compile(p) for p in (
     # "... but no CSD18504Q5A datasheet is present", "No datasheet for U3"
-    rf"\b[Nn]o {_NAME}{_DOC} (?:(?:(?:is|are|was|were) )?"
+    rf"(?:^[Nn]o |\bbut no (?=[A-Z0-9])){_NAME}{_DOC} (?:(?:(?:is|are|was|were) )?"
     r"(?:present|available|found|captured|provided|supplied|on file)\b|for [A-Z][\w./\-]*(?=[.,;]| in\b|$)"
     r"|in (?:the )?exports?\b)",
-    # "Datasheet for Q3 could not be downloaded", at the start of a clause
-    rf"(?:^|[.;:\u2013\u2014] )(?:The )?{_NAME}{_DOC}(?: for [A-Z][\w.\-/]*)? "
+    # "Datasheet for Q3 could not be downloaded", at the start
+    rf"^(?:The )?{_NAME}{_DOC}(?: for [A-Z][\w.\-/]*)? "
     rf"(?:(?:is|are|was|were) )?{_GONE}\b",
-    rf"(?:^|[.;:\u2013\u2014] )[Mm]issing {_NAME}{_DOC}(?= for [A-Z]| in (?:the )?exports?\b|[.,;:]|$)",
+    rf"^[Mm]issing {_NAME}{_DOC}(?= for [A-Z]| in (?:the )?exports?\b|[.,;:]|$)",
     rf"\b{_DOC} file ?names?\b",
-    rf"\b(?:lacks a|without its) {_DOC}(?=[.,;:]|$)",
+    rf"^[A-Z]{{1,3}}\d+ lacks a {_DOC}(?=[.,;:]|$)",
     r"\bPDFs(?: in \S+)? (?:do not|don't) (?:correspond|belong)\b",
     r"\b(?i:leftover|left-over|orphaned) (?:(?i:datasheet) )?(?:PDFs?|(?i:datasheets))\b",
 )]
@@ -269,7 +271,10 @@ _OTHER_TOPIC = re.compile(
     r"|external|off-board|load|motor|fan|battery|cable|harness|supply|heatsink)\b", re.I)
 # The claim must end there, or go on to say where it was looked for: "not
 # specified at 60 C" asks for something the attribute may not say.
-_CLAIM_END = r"(?=\s*(?:[.,;:()\u2013\u2014]|$)|\s(?:in|on|as|anywhere)\b)"
+_STOP = r"\s*(?:[.,;:()\u2013\u2014]|$)"
+_PLACE = r"(?:schematic|symbol|attributes?|values?|notes?|design|exports?)"
+_CLAIM_END = (rf"(?={_STOP}|\s(?:anywhere|(?:in|on) (?:the |its )?{_PLACE}(?: {_PLACE})?)"
+              rf"(?:{_STOP}|\s(?:and|or)\b))")
 
 
 def load_components(findings_dir: Path) -> dict[str, dict]:

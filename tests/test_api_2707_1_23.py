@@ -634,6 +634,17 @@ def test_run_drc_refused_falls_back_and_says_so(capsys):
     assert drc["drc_run"]["ran"] is False
     assert "command dialog" in drc["drc_run"]["reason"]
     assert "existing DRC results" in capsys.readouterr().err
+    # A build whose DRC results can't be read either still says so.
+    exp = fx.Exporter(MarkBridge(brd_tables(), {fs.MARK_DRC: None}), use_supplement=False)
+    read = exp._read
+
+    def refuse_errors(entity, *a, **k):
+        if entity == "electronics.Error":
+            raise fx.BridgeError("refused")
+        return read(entity, *a, **k)
+    exp._read = refuse_errors
+    assert exp.gather_drc_fresh() is None
+    assert "--run-drc did not run" in capsys.readouterr().err
 
 
 def test_run_drc_reports_a_build_that_marks_the_board_modified(capsys):

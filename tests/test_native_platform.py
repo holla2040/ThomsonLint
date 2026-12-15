@@ -352,7 +352,7 @@ def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
     assert flags["--output-format"] == "json"
     assert json.loads(flags["--json-schema"]) == json.loads(
         (REPO / "tests" / "findings_schema.json").read_text(encoding="utf-8"))
-    assert flags["--max-budget-usd"] == "3"
+    assert flags["--max-budget-usd"] == "10"
     assert "--no-session-persistence" in cmd
     assert "Review done" in out
     # Findings recovered from structured_output, validated, report rendered.

@@ -11,7 +11,7 @@ Usage:
 
 Environment:
     THOMSONLINT_MODEL       Claude model to use (default: claude-opus-4-7)
-    THOMSONLINT_BUDGET      Max spend in USD per run (default: 3 [dollars])
+    THOMSONLINT_BUDGET      Max spend in USD per run (default: 10 [dollars])
     THOMSONLINT_NO_CAPTURE  1 = same as --no-capture (exports you made yourself)
 
 Requirements: the ``claude`` (Claude Code CLI) on PATH. No jq: the CLI's JSON
@@ -42,7 +42,7 @@ What it does, in order:
    without discarding the review; then tools/gen_report.py
 
 Example with overrides (PowerShell):
-    $env:THOMSONLINT_MODEL = "claude-sonnet-4-6"; $env:THOMSONLINT_BUDGET = "10"
+    $env:THOMSONLINT_MODEL = "claude-sonnet-4-6"; $env:THOMSONLINT_BUDGET = "15"
     python tools/run_review.py
 """
 
@@ -63,7 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_context  # noqa: E402
 
 DEFAULT_MODEL = "claude-opus-4-7"
-DEFAULT_BUDGET = "3"
+DEFAULT_BUDGET = "10"
 # The validator commands let the reviewer check and fix its own findings, as
 # /design-review does (issue #38). Both spellings: macOS has no ``python``
 # outside a venv.

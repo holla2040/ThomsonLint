@@ -234,6 +234,10 @@ def classify_component(ref: str, desc: str) -> str:
     return "other"
 
 
+# Attribute values that mean "nothing here" (validate_findings.py has the same).
+PLACEHOLDERS = {"", "none", "null", "n/a", "na", "tbd", "tbc", "?", "-", "unknown"}
+
+
 def component_description(attributes: dict, headline: str) -> str:
     """The description of the placed part (issue #44).
 
@@ -243,7 +247,7 @@ def component_description(attributes: dict, headline: str) -> str:
     """
     for name in ("DESCRIPTION", "DESC_VAR"):
         text = str(attributes.get(name) or "").strip()
-        if text and text.lower() not in ("none", "null", "n/a", "tbd", "-"):
+        if text.lower() not in PLACEHOLDERS:
             return text
     return headline
 
@@ -1751,6 +1755,9 @@ class Exporter:
         """
         run = self.run_drc()
         ran = bool(run.get("available") and run.get("ran"))
+        if not ran:
+            print(f"warning: --run-drc did not run ({run.get('reason', 'unknown')}); "
+                  "exporting Fusion's existing DRC results, if it has any", file=sys.stderr)
         self.ensure_board()
         try:
             rows = self._read("electronics.Error")
@@ -1766,9 +1773,6 @@ class Exporter:
         if run.get("modified_by_drc"):
             print("warning: running DRC marked these documents modified: "
                   + ", ".join(run["modified_by_drc"]), file=sys.stderr)
-        if not ran:
-            print(f"warning: --run-drc did not run ({info.get('reason', 'unknown')}); "
-                  "exporting Fusion's existing DRC results", file=sys.stderr)
         doc["drc_run"] = info
         return doc
 

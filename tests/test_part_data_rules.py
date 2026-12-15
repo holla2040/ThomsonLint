@@ -172,6 +172,7 @@ def test_true_findings_are_never_rejected(tmp_path, case):
 
 @pytest.mark.parametrize("ref, attrs, text, actions", [
     ("F1", {"FUSE_RATING": "TBD"}, "F1 fuse rating is not specified", []),
+    ("F1", {"FUSE": "YES"}, "F1 fuse rating is not specified", []),
     ("U2", {"MPN": "None"}, "U2 part number is not specified", []),
     ("F1", {"FUSE_RATING": "15A"}, "F1 fuse rating is not specified at 60 C ambient", []),
     ("U1", {"MPN": "X1"}, "U1 needs external flash; its part number is not specified", []),
@@ -190,6 +191,47 @@ def test_true_findings_from_the_second_review(tmp_path, ref, attrs, text, action
         "summary": text, "description": text, "component_id": [ref],
         "recommended_actions": actions}]}, tmp_path, out)
     assert out == []
+
+
+@pytest.mark.parametrize("summary", [
+    "U3 input capacitor C5 is rated 16 V on a 24 V rail (no datasheet available for C5).",
+    "C5 is a 16 V part on the 24 V rail. Datasheet could not be fetched.",
+    "Q1 footprint pins do not match the TO-252 pinout; datasheet not available.",
+    "R7 is a generic 0603 across 400 V; no manufacturer datasheet is provided for a "
+    "voltage rating.",
+    "L1 saturates at 3 A but the converter peaks at 4.2 A; datasheet is missing a derating "
+    "curve at 85 C.",
+    "R18 MPN is not listed as active; Yageo marks it NRND.",
+    "R18 MPN is not listed in the Yageo catalogue; it is obsolete.",
+    "R18 part number is not listed in the approved vendor list.",
+    "R18 MPN is not specified as automotive grade.",
+    "C5 is rated 16 V on the 24 V rail but no datasheet is available to check its surge rating",
+    "C5 is rated 16 V on the 24 V rail and lacks a datasheet.",
+    "C5 is 16 V on a 24 V rail; missing datasheet for C5.",
+    "R18 MPN is not listed on the design BOM",
+    "R18 MPN is not listed in the design's approved list",
+    "R18 MPN is not shown in the schematic title block",
+])
+def test_true_findings_from_later_reviews(tmp_path, summary):
+    assert errors(tmp_path, summary, ["R18"] if summary.startswith("R18") else []) == []
+
+
+def test_each_guard_against_a_false_rejection(tmp_path):
+    claim = "F1 fuse rating is not specified"
+    assert errors(tmp_path, claim, ["F1"])
+    # The finding gives the value itself, so it is not overlooking it.
+    assert errors(tmp_path, claim, ["F1"], "The 15 A element has no I2t on record.") == []
+    # Every part named must hold the value: C5 has no MPN.
+    assert errors(tmp_path, "R18 part number is not specified", ["R18"])
+    assert errors(tmp_path, "R18 and C5 part number is not specified", ["R18", "C5"]) == []
+    # Only a fuse's own attributes answer a fuse claim; D9 is not a fuse.
+    (tmp_path / "z-thomson-export-sch.json").write_text(json.dumps({"components": [
+        {"ref": "D9", "attributes": {"FUSE_RATING": "5A"}}]}), encoding="utf-8")
+    assert errors(tmp_path, "D9 fuse rating is not specified", ["D9"]) == []
+
+
+def test_placeholder_lists_agree():
+    assert fx.PLACEHOLDERS == vf.PLACEHOLDERS
 
 
 def test_malformed_findings_are_reported_not_crashed(tmp_path):
