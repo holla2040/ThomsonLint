@@ -73,6 +73,7 @@ def test_archive_io_failure_preserves_previous_run(tmp_path, monkeypatch):
         raise OSError("disk full")
 
     monkeypatch.setattr(history.shutil, "copy2", fail)
+    monkeypatch.setattr(fx, "_design_name", lambda exp, board_side: "d")
     args = SimpleNamespace(design="d", out=str(tmp_path), archive_kinds=("sch",))
     with pytest.raises(OSError, match="disk full"):
         fx._out_dir(None, args, False)

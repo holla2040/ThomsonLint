@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fusion_export as fx
 import gen_report
+import run_history
 import run_review
 
 DATA = Path(__file__).parent / "fixtures" / "fusion"
@@ -191,32 +192,192 @@ def test_bottom_pad_and_signal_isolation():
     assert (signal["trace_length_mm"], signal["on_pad_length_mm"]) == (2, 1)
 
 
-@pytest.mark.parametrize("key", ["Power_[AB]", "Power_(Rev_2)", "Power_{A}"])
-def test_bracketed_design_archives_only_its_own_exports(tmp_path, monkeypatch, key):
-    bridge = Replay()
-    for side, entity, suffix in [("schematic", "Schematic", "sch"), ("board", "Board", "brd")]:
-        row = bridge.pages[side][entity]["0"]["items"][0]
-        row["name"] = f"{key.replace('_', ' ')} {suffix}.{suffix}"
-    monkeypatch.setattr(fx, "FusionBridge", lambda host: bridge)
-    args = fx.build_args(["all", "--skip-images", "--out", str(tmp_path)])
-    sch = tmp_path / f"{key}_sch-thomson-export-sch.json"
-    old = b'{"export_date":"1/1/2001 1:00 PM"}'
-    sch.write_bytes(old)
-    other = tmp_path / "Power_A_sch-thomson-export-sch.json"
-    other.write_bytes(b"unrelated")
+# Design name -> (its folder, how its files spell it). Fusion writes "/" as "_".
+PUNCTUATED = {
+    "Power [AB]": ("Power__AB_", "Power_[AB]"),
+    "Power {A}": ("Power__A_", "Power_{A}"),
+    "Motor (Left/2)": ("Motor__Left_2_", "Motor_(Left_2)"),
+    "Motor +5V": ("Motor__5V", "Motor_+5V"),
+    "R&D Board A": ("R_D_Board_A", "R&D_Board_A"),
+    "Rev 1,2": ("Rev_1_2", "Rev_1,2"),
+    "A~B": ("A_B", "A~B"),
+    "Caf\u00e9 #2": ("Caf\u00e9__2", "Caf\u00e9_#2"),
+    "my.design": ("my", "my.design"),
+    "temp": ("temp", "temp"),
+}
+OLD = b'{"export_date":"1/1/2001 1:00 PM"}'
 
+
+def open_design(monkeypatch, sch, brd):
+    """Fusion with these two documents open."""
+    bridge = Replay()
+    for side, entity, name in [("schematic", "Schematic", f"{sch}.sch"), ("board", "Board", f"{brd}.brd")]:
+        bridge.pages[side][entity]["0"]["items"][0]["name"] = "C:/Temp/" + name.replace("/", "_")
+    monkeypatch.setattr(fx, "FusionBridge", lambda host: bridge)
+
+
+def capture(root, *options):
+    args = fx.build_args(["all", "--skip-images", *options])
+    args.exports_root = str(root)       # the default output path, but not the real exports/
     assert fx.run(args) == 0
+    return args._resolved_out
+
+
+def exports_of(sch, brd):
+    return {f"{sch}-thomson-export-sch.json"} | {
+        f"{brd}-thomson-export-{kind}.json" for kind in ("brd", "stack", "drc")}
+
+
+def contents(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
+            if p.is_file() and "history" not in p.relative_to(folder).parts}
+
+
+def findings_for(name):
+    doc = json.loads((DATA.parents[1] / "sample_findings.json").read_text(encoding="utf-8"))
+    doc["project_name"] = name
+    return json.dumps(doc)
+
+
+def write_report(monkeypatch, findings):
+    monkeypatch.setattr(sys, "argv", ["gen_report.py", str(findings)])
+    gen_report.main()
+
+
+@pytest.mark.parametrize("name", PUNCTUATED)
+def test_a_capture_keeps_the_last_run_of_an_existing_folder(tmp_path, monkeypatch, name):
+    """Folder names have "_" where file names keep the character."""
+    folder, base = PUNCTUATED[name]
+    root = tmp_path / "exports"
+    out = root / folder
+    (out / "preview").mkdir(parents=True)
+    exports = exports_of(f"{base}_sch", f"{base}_brd")
+    for file in exports:
+        (out / file).write_bytes(OLD)
+    (out / "preview" / f"{base}_sch-img-sch-p1.png").write_bytes(b"small")
+    (out / f"{folder}-findings.json").write_text(findings_for(folder), encoding="utf-8")
+    (out / f"{folder}-review.html").write_text("report", encoding="utf-8")
+    (out / "copper.json").write_text('{"default_oz": 2}', encoding="utf-8")
+    open_design(monkeypatch, f"{name} sch", f"{name} brd")
+
+    assert capture(root) == out
+    assert [p.name for p in root.iterdir()] == [folder]         # no second folder
+    previous = out / "history" / "20010101-130000"
+    assert all((previous / file).read_bytes() == OLD for file in exports)
+    assert (previous / "preview" / f"{base}_sch-img-sch-p1.png").read_bytes() == b"small"
+    assert (previous / f"{folder}-findings.json").is_file()
+    assert (previous / f"{folder}-review.html").is_file()
+    assert {p.name for p in out.iterdir() if p.is_file()} == exports | {"copper.json"}
+    current, = [d for d in (out / "history").iterdir() if d != previous]
+    # A JSON-only capture leaves the images, so they belong to this run, too.
+    assert contents(current) == {f: data for f, data in contents(out).items() if f != "copper.json"}
+
+    # The folder can be reviewed by its name, and the report joins the same run.
+    assert run_review.detect_project(root, None)[0] == folder
+    assert run_review.detect_project(root, folder)[2] is not None
+    findings = out / f"{folder}-findings.json"
+    findings.write_text(findings_for(folder), encoding="utf-8")
+    write_report(monkeypatch, findings)
+    assert {p.name for p in current.iterdir() if p.is_file()} == exports | {
+        findings.name, f"{folder}-review.html"}
+    assert len(list((out / "history").iterdir())) == 2
+
+
+def test_report_archives_a_run_that_was_never_copied(tmp_path, monkeypatch):
+    """A folder from before: gen_report knows only the folder's name."""
+    out = tmp_path / "exports" / "Motor__Left_2_"
+    out.mkdir(parents=True)
+    exports = exports_of("Motor_(Left_2)_sch", "Motor_(Left_2)_brd")
+    for file in exports:
+        (out / file).write_bytes(OLD)
+    findings = out / "Motor__Left_2_-findings.json"
+    findings.write_text(findings_for("Motor__Left_2_"), encoding="utf-8")
+    write_report(monkeypatch, findings)
+    kept = out / "history" / "20010101-130000"
+    assert {p.name for p in kept.iterdir()} == exports | {findings.name, "Motor__Left_2_-review.html"}
+
+
+BRACKETS, TWIN = "Motor_(Left_2)", "Motor__Left_2_"
+
+
+@pytest.mark.parametrize("name, other", [(BRACKETS, TWIN), (TWIN, BRACKETS), (BRACKETS, "Motor_[Left_2]"),
+                                         ("my.design", "my"), ("my", "my.design"), ("my.design", "my.other"),
+                                         ("temp", "temp_sensor"), ("temp_sensor", "temp")])
+@pytest.mark.parametrize("had_run", [True, False])
+def test_a_flat_folder_capture_leaves_the_other_design_alone(tmp_path, monkeypatch, capsys,
+                                                             name, other, had_run):
+    for base in [other] + [name] * had_run:
+        for file in exports_of(f"{base}_sch", f"{base}_brd"):
+            (tmp_path / file).write_bytes(OLD)
+        (tmp_path / f"{base}-findings.json").write_text(findings_for(base), encoding="utf-8")
+    theirs = {f: data for f, data in contents(tmp_path).items()
+              if f in exports_of(f"{other}_sch", f"{other}_brd") | {f"{other}-findings.json"}}
+    open_design(monkeypatch, f"{name} sch", f"{name} brd")
+    capture(tmp_path, "--out", str(tmp_path))
+
+    now = contents(tmp_path)
+    assert {f: now.get(f) for f in theirs} == theirs
     history = tmp_path / "history"
-    previous = history / "20010101-130000"
-    assert (previous / sch.name).read_bytes() == old
-    current, = [d for d in history.iterdir() if d != previous]
-    expected = {sch.name} | {f"{key}_brd-thomson-export-{kind}.json"
-                             for kind in ("brd", "stack", "drc")}
-    assert {p.name for p in current.iterdir()} == expected
-    for name in expected:
-        assert (current / name).read_bytes() == (tmp_path / name).read_bytes()
-    assert other.read_bytes() == b"unrelated"
-    assert not (previous / other.name).exists()
+    assert not [p for p in history.rglob("*") if p.name in theirs]
+    ours = exports_of(f"{name}_sch", f"{name}_brd")
+    runs = [{p.name for p in d.iterdir()} for d in history.iterdir()]
+    assert len(runs) == 1 + had_run and all(ours <= run for run in runs)
+    assert ("also holds exports of " + other in capsys.readouterr().err) == (not name.startswith("temp"))
+
+
+def test_a_flat_folder_report_copies_nothing_it_cannot_place(tmp_path, monkeypatch, capsys):
+    """"Motor__Left_2_" may be either of these; "Motor_(Left_2)" is one of them."""
+    for base in (BRACKETS, "Motor_[Left_2]"):
+        for file in exports_of(f"{base}_sch", f"{base}_brd"):
+            (tmp_path / file).write_bytes(OLD)
+    for base in (TWIN, BRACKETS):
+        (tmp_path / f"{base}-findings.json").write_text(findings_for(base), encoding="utf-8")
+    before = contents(tmp_path)
+    assert run_history.clear_generated(tmp_path, TWIN, run_history.ALL_KINDS) == []
+    assert contents(tmp_path) == before
+    write_report(monkeypatch, tmp_path / f"{TWIN}-findings.json")
+    assert not (tmp_path / "history").exists()
+    assert "Run not copied" in capsys.readouterr().err
+    assert gen_report.collect_design_info(str(tmp_path / f"{TWIN}-findings.json"), TWIN)["files"] == []
+
+    write_report(monkeypatch, tmp_path / f"{BRACKETS}-findings.json")
+    kept, = (tmp_path / "history").iterdir()
+    assert {p.name for p in kept.iterdir()} == exports_of(f"{BRACKETS}_sch", f"{BRACKETS}_brd") | {
+        f"{BRACKETS}-findings.json", f"{BRACKETS}-review.html"}
+
+
+def test_a_twin_in_the_designs_own_folder_is_not_cleared(tmp_path, monkeypatch, capsys):
+    """Both designs go to exports/Motor__Left_2_/, so this one's capture finds
+    the other's exports there, and findings that must be theirs."""
+    out = tmp_path / TWIN
+    out.mkdir()
+    for file in exports_of(f"{BRACKETS}_sch", f"{BRACKETS}_brd"):
+        (out / file).write_bytes(OLD)
+    (out / f"{TWIN}-findings.json").write_text(findings_for(TWIN), encoding="utf-8")
+    before = contents(out)
+    open_design(monkeypatch, f"{TWIN} sch", f"{TWIN} brd")
+    assert capture(tmp_path) == out
+    now = contents(out)
+    assert {f: now.get(f) for f in before} == before
+    assert "also holds exports of " + BRACKETS in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("sch, brd, folder", [
+    ("Rev 1,2 sch", "Rev 1_2 brd", "Rev_1_2"),          # spelled differently
+    ("power-board", "power-board", "power")])           # both end like a suffix
+def test_one_design_under_two_names_is_archived_whole(tmp_path, monkeypatch, sch, brd, folder):
+    out = tmp_path / folder
+    out.mkdir()
+    exports = exports_of(sch.replace(" ", "_"), brd.replace(" ", "_"))
+    for file in exports:
+        (out / file).write_bytes(OLD)
+    (out / f"{folder}-findings.json").write_text(findings_for(folder), encoding="utf-8")
+    open_design(monkeypatch, sch, brd)
+    assert capture(tmp_path) == out
+    previous = out / "history" / "20010101-130000"
+    assert exports | {f"{folder}-findings.json"} <= {p.name for p in previous.iterdir()}
+    current, = [d for d in (out / "history").iterdir() if d != previous]
+    assert {p.name for p in current.iterdir()} == exports
 
 
 @pytest.mark.parametrize("mode", ["full", "no-board", "absent", "interrupted"])

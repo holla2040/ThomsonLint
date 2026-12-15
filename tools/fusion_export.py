@@ -58,7 +58,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fusion_bridge import (DEFAULT_SHARE, MAX_PAGES, BridgeError, FusionBridge,
                            to_fusion_path, truncated_read)
-from run_history import _repo_rel, clear_generated, now_export_date, snapshot_run
+from run_history import _repo_rel, clear_generated, lookalikes, now_export_date, snapshot_run
 from run_history import safe_name as sanitize
 import fusion_scripts
 from shared_files import PLACEHOLDERS, SHARED, shared_dir
@@ -346,9 +346,14 @@ _EDITOR_SUFFIXES = ("schematic", "sch", "board", "brd", "pcb")
 
 
 def design_key(name: str) -> str:
-    """Folder name for a design: its base name minus a trailing editor suffix."""
-    # History matches the key literally against export names, which retain brackets.
-    base = sanitize(extract_base_name(name), extra="[](){}")
+    """Folder name for a design: its base name minus a trailing editor suffix.
+
+    Other characters become "_" here but not in file names ("Motor (Left/2)":
+    folder ``Motor__Left_2_``, files ``Motor_(Left_2)…``). Don't change that
+    rule: it would give existing designs a second folder. ``run_history``
+    matches the two.
+    """
+    base = sanitize(extract_base_name(name))
     low = base.lower()
     for suf in _EDITOR_SUFFIXES:
         for sep in ("_", "-"):
@@ -1979,18 +1984,29 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
     different designs never mix). ``--out`` overrides it verbatim.
     """
     if getattr(args, "_resolved_out", None) is None:
-        key = args.design or design_key(_design_name(exp, board_side))
+        name = _design_name(exp, board_side)
+        key = args.design or design_key(name)
         out = Path(args.out) if args.out else Path(args.exports_root) / key
         out.mkdir(parents=True, exist_ok=True)
         if "brd" in args.archive_kinds and not getattr(args, "no_board", False):
             copper_configs(out)     # a bad copper.json stops here (#39)
-        kept = snapshot_run(out, key, require_exports=False)
-        cleared = clear_generated(out, key, args.archive_kinds)
+        # The folder may hold another design with the same folder name; the
+        # export about to be written says which one this is.
+        writes = f"{name}-thomson-export-{'brd' if board_side else 'sch'}.json"
+        others = lookalikes(out, key, writes)
+        if others:
+            print(f"warning: {_repo_rel(out) or out} also holds exports of "
+                  f"{', '.join(sorted(others))}, which has the same folder name as this "
+                  "design. They are left as they are; move them to a folder of their own.",
+                  file=sys.stderr)
+        kept = snapshot_run(out, key, require_exports=False, writes=writes)
+        cleared = clear_generated(out, key, args.archive_kinds, writes)
         if kept and cleared:
             print(f"previous run kept in {_repo_rel(Path(kept).resolve()) or kept}; cleared {len(cleared)} of its "
                   "file(s) from the export folder")
         args._resolved_out = out
         args._key = key
+        args._writes = writes
         args._written = []
     return args._resolved_out
 
@@ -2396,7 +2412,7 @@ def run(args: argparse.Namespace) -> int:
         finalize_documents(exp, args)
         out = getattr(args, "_resolved_out", None)
         if out is not None:
-            kept = snapshot_run(out, args._key)
+            kept = snapshot_run(out, args._key, writes=args._writes)
             if kept:
                 print(f"copied this run to {_repo_rel(Path(kept).resolve()) or kept}")
     except NoBoardError:

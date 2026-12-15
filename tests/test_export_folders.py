@@ -37,6 +37,8 @@ import run_review  # noqa: E402
     ("Pendant 2 IO Schematic", "Pendant_2_IO"),
     ("Pendant 2 IO Board", "Pendant_2_IO"),
     ("my-pcb", "my"),
+    ("Motor (Left/2) sch", "Motor__Left_2_"),      # an existing folder keeps its name
+    ("C:/Temp/Motor (Left_2) sch.sch", "Motor__Left_2_"),
     ("sch", "sch"),            # nothing left to strip
     ("autosch", "autosch"),        # 'sch' must be a separate word
 ])

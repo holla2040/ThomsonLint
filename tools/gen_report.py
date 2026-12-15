@@ -657,6 +657,8 @@ def collect_design_info(findings_path: str, project_name: str) -> dict:
     if sum(p.name.endswith("-thomson-export-sch.json") for p in exports) > 1:
         owner = run_history.designs_of([p.name for p in exports])
         mine = run_history.match_design(set(owner.values()), project_name)
+        if len(mine) > 1:       # can't tell which: name none rather than mix them
+            mine = set()
         exports = [p for p in exports if owner.get(p.name) in mine]
     docs, digest = [], hashlib.sha256()
     for p in exports:
@@ -718,10 +720,7 @@ def load_findings(findings_path: str) -> dict:
 
 
 def safe_project_name(project_name: str) -> str:
-    safe = project_name.replace(" ", "_")
-    for ch in r'/\:*?"<>|':
-        safe = safe.replace(ch, "_")
-    return safe
+    return run_history.file_name(project_name)
 
 
 def script_json(value) -> str:
@@ -846,6 +845,9 @@ def main():
         kept = run_history.snapshot_run(folder, key)
         if kept:
             print(f"Run copied to: {_shown(kept)}")
+        elif others := run_history.lookalikes(folder, key):
+            print(f"Run not copied to history/: can't tell which exports are {key}'s "
+                  f"({', '.join(sorted(others))})", file=sys.stderr)
 
 
 if __name__ == "__main__":

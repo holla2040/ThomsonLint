@@ -158,7 +158,8 @@ def test_copper_json_values_are_checked(tmp_path, capsys):
     assert fx.load_copper_config(tmp_path) is None
 
 
-def test_bad_copper_json_stops_the_capture_before_the_last_run_is_cleared(tmp_path):
+def test_bad_copper_json_stops_the_capture_before_the_last_run_is_cleared(tmp_path, monkeypatch):
+    monkeypatch.setattr(fx, "_design_name", lambda exp, board_side: "d")
     out = tmp_path / "exports" / "d"
     out.mkdir(parents=True)
     old = out / "d-thomson-export-brd.json"

@@ -69,10 +69,16 @@ def _file_design(name: str) -> str | None:
     return None
 
 
-def safe_name(text: str, *, extra: str = "") -> str:
+def safe_name(text: str) -> str:
     """``text`` as it appears in a folder name: the same rule everywhere, so
     "Widget (Rev/2)", its files and its folder can be told to belong together."""
-    return "".join(c if (c.isalnum() or c in "-_" or c in extra) else "_" for c in text)
+    return "".join(c if (c.isalnum() or c in "-_") else "_" for c in text)
+
+
+def file_name(text: str) -> str:
+    """``text`` as it appears in a file name: only spaces and characters a file
+    name can't hold are replaced, so it keeps more of the name than a folder."""
+    return re.sub(r'[ /\\:*?"<>|]', "_", text)
 
 
 # Editor suffixes by the kind of file they belong on.
@@ -110,15 +116,14 @@ def designs_of(names) -> dict[str, str]:
             for name, (base, side) in parsed.items()}
 
 
-def match_design(designs, wanted: str, loose: bool = True) -> set[str]:
+def match_design(designs, wanted: str) -> set[str]:
     """The ones of ``designs`` that ``wanted`` (a findings file's or project's
-    name) means: the same name, else the same without an editor suffix. With
-    ``loose``, case and characters a folder name can't hold don't matter."""
+    name) means: the same name, else the same without an editor suffix. Case
+    and characters a folder name can't hold don't matter. For reading only:
+    what may be archived or cleared is decided by ``_claims``."""
     def bare(name):
         return _strip(name, _EDITOR_SUFFIXES)
-    forms = [lambda n: n]
-    if loose:
-        forms.append(lambda n: safe_name(n).casefold())
+    forms = [lambda n: n, lambda n: safe_name(n).casefold()]
     for form in forms + [lambda n, f=f: f(bare(n)) for f in forms]:
         hits = {d for d in designs if form(d) == form(wanted)}
         if hits:
@@ -126,23 +131,90 @@ def match_design(designs, wanted: str, loose: bool = True) -> set[str]:
     return set()
 
 
-def generated_files(out: Path, key: str, kinds=ALL_KINDS) -> list[Path]:
+def _folder_names(design: str) -> set[str]:
+    """Names the folder of ``design`` may have: ``fusion_export.design_key``
+    also drops what follows a dot ("my.design" goes to ``my``)."""
+    return {safe_name(n) for n in (design, design[:1] + design[1:].rsplit(".", 1)[0]) if n}
+
+
+def _claims(out: Path, names: set[str], key: str,
+            writes: str | None) -> tuple[dict[str, str], set[str], set[str]]:
+    """Whose files are in ``out``: (file name -> design, the designs that are
+    this one, the captured designs that only look like it).
+
+    File names keep characters that a folder name turns into "_": the run of
+    "Motor (Left/2)" is ``Motor_(Left_2)_sch-thomson-export-sch.json`` and,
+    named after its folder, ``Motor__Left_2_-findings.json``. Both are claimed.
+    But in a flat folder another design may really be called "Motor__Left_2_".
+    So when several captured designs have the same folder name, only the one
+    with exactly this design's name is claimed, and none if that can't be told.
+
+    ``writes`` is an export the capture is about to write: it gives the
+    design's real name, where ``key`` is only its folder's.
+    """
+    owner = designs_of(names | ({writes} if writes else set()))
+    name = owner[writes] if writes else None
+    if writes not in names:
+        owner.pop(writes, None)
+    captured = {d for f, d in owner.items() if any(m in f for m in _NAME_MARKERS)}
+    wanted = {safe_name(key)} | (_folder_names(name) if name else set())
+    same = {d for d in owner.values() if _folder_names(d) & wanted}
+    runs = same & captured
+    own_folder = out.name == key
+
+    if name is None and not runs and (own_folder or not same):
+        # Two documents both called "power-board" go to the folder "power".
+        runs = match_design(captured, key) if len(captured) == 1 else set()
+        same |= runs
+    # As in validate_findings.other_designs, one schematic and one board are one
+    # design whatever they are called, if they share the design's own folder.
+    files = {f for f, d in owner.items() if d in runs} | ({writes} if writes else set())
+    if own_folder and all(sum(f.endswith(f"-thomson-export-{side}.json") for f in files) < 2
+                          for side in ("sch", "brd")):
+        rivals = set()
+    else:
+        if name is None:
+            fits = ([d for d in runs if d == key]
+                    or [d for d in runs if file_name(d) == file_name(key)]
+                    or (list(runs) if key == safe_name(key) else []))
+            name = fits[0] if len(fits) == 1 else None if runs else key
+        rivals = runs - {name}
+    if rivals:
+        mine = {d for d in same - rivals if name in captured and file_name(d) == file_name(name)}
+    else:
+        # Not a findings file with another design's full name, e.g. the only
+        # trace of "Motor (Left/2)" beside the exports of "Motor__Left_2_".
+        mine = runs | {d for d in same if d in (key, name, safe_name(d))}
+    return owner, mine, rivals
+
+
+def _folder_files(out: Path) -> tuple[list[Path], list[Path]]:
+    """The files directly in ``out`` and in its ``preview/``."""
+    return tuple([p for p in folder.iterdir() if p.is_file()] if folder.is_dir() else []
+                 for folder in (out, out / "preview"))
+
+
+def lookalikes(out: Path, key: str, writes: str | None = None) -> set[str]:
+    """Other captured designs in ``out`` that this one can't be told from by
+    folder name; their files are never archived or cleared as this one's."""
+    files, preview = _folder_files(out)
+    return _claims(out, {p.name for p in files + preview}, key, writes)[2]
+
+
+def generated_files(out: Path, key: str, kinds=ALL_KINDS, writes: str | None = None) -> list[Path]:
     """This design's generated files directly in ``out`` (plus ``preview/``).
 
     In a shared (legacy flat) folder another design's files are never
-    touched: ``temp`` claims neither ``temp_sensor_sch-…`` nor ``temp-v2_brd-…``.
+    touched: ``temp`` claims neither ``temp_sensor_sch-…`` nor ``temp-v2_brd-…``,
+    and of two designs with the same folder name each claims only its own
+    (``_claims``, which also explains ``writes``).
     """
-    if not out.is_dir():
-        return []
-    files = [p for p in out.iterdir() if p.is_file()]
-    preview = [p for p in (out / "preview").iterdir() if p.is_file()] if (
-        "images" in kinds and (out / "preview").is_dir()) else []
-    owner = designs_of({p.name for p in files + preview})
-    mine = match_design(set(owner.values()), key, loose=False)
+    files, preview = _folder_files(out)
+    owner, mine, _ = _claims(out, {p.name for p in files + preview}, key, writes)
     patterns = [pat for kind in kinds for pat in GENERATED_PATTERNS[kind]]
     return sorted({p for p in files if owner.get(p.name) in mine
                    and any(p.match(pat) for pat in patterns)}
-                  | {p for p in preview if owner.get(p.name) in mine})
+                  | {p for p in preview if "images" in kinds and owner.get(p.name) in mine})
 
 
 def run_stamp(files: list[Path]) -> str:
@@ -222,7 +294,8 @@ def _history_folder(out: Path, stamp: str, files: list[Path]) -> Path:
         n += 1
 
 
-def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | None:
+def snapshot_run(out: Path, key: str, require_exports: bool = True,
+                 writes: str | None = None) -> Path | None:
     """Copy the run in ``out`` to ``out/history/<stamp>/`` and return that folder.
 
     With ``require_exports`` it needs at least one export JSON (a findings
@@ -232,9 +305,9 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | No
     adds what is new, e.g. the findings and report. In the copy, findings
     paths to copied files are pointed at the copy and the HTML report
     is regenerated from them, so its links, images and header all describe
-    that run.
+    that run. ``writes``: see ``_claims``.
     """
-    files = generated_files(out, key)
+    files = generated_files(out, key, writes=writes)
     if not files or (require_exports
                      and not any("-thomson-export-" in f.name for f in files)):
         return None
@@ -280,10 +353,11 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True) -> Path | No
     return dest
 
 
-def clear_generated(out: Path, key: str, kinds) -> list[Path]:
+def clear_generated(out: Path, key: str, kinds, writes: str | None = None) -> list[Path]:
     """Delete this design's generated files of ``kinds`` from ``out`` (call
-    ``snapshot_run`` first so the run they belong to is kept)."""
-    gone = generated_files(out, key, kinds)
+    ``snapshot_run`` first, with the same ``writes``, so the run they belong to
+    is kept)."""
+    gone = generated_files(out, key, kinds, writes)
     for p in gone:
         p.unlink()
     return gone
