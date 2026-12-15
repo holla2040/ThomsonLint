@@ -76,7 +76,7 @@
               },
               "summary": {
                 "type": "string",
-                "description": "A concise summary of the issue."
+                "description": "The issue's title, worded as docs/REVIEWER_INSTRUCTIONS.md, \"What to Record Where\", describes. The details it leaves out go in the example's description."
               },
               "recommended_actions": {
                 "type": "array",

@@ -264,7 +264,7 @@ The deliverable of this review is the findings JSON and the HTML report — NOT 
 
 3.  **Chat output during the review is limited to:**
     *   One-line progress notes (e.g., "Reading 4 datasheets in parallel.")
-    *   The final summary table (severity, rule ID, one-line summary)
+    *   The final summary table (severity, rule ID, the issue's `summary`)
     *   The validator's coverage report
     *   Paths to the generated findings JSON and HTML report
 
@@ -293,7 +293,10 @@ Every row must set `source`. The validator (see closing step) cross-references `
 
 **Never embed parameter tables in the `description` string.** They will not render correctly and the validator cannot count them. Use `evidence[]`.
 
-**Give each issue one problem, and state it in the `summary` as one plain sentence** that makes sense without opening the card: what is wrong, and where. Leave the details and the reasoning to the description. Problems that need different kinds of fix, or have different consequences, are separate issues. Several small mistakes of the same kind with the same consequence (e.g. notes that name the wrong part) stay in one issue: the summary says which or how many, and what they share, and the description lists them.
+**Give each issue one problem, and make its `summary` a title: one very short, plain sentence, about ten words or fewer, saying only what is wrong and where.** It is a clue to the problem, not the finding. Reference designators and net names may stay, and must when they are what tells two issues apart. Voltages, currents, values, ratings, part numbers, examples, reasoning and consequences go in the `description`, and it must state every detail the title leaves out. Problems that need different kinds of fix, or have different consequences, are separate issues. Several small mistakes of the same kind with the same consequence (e.g. notes that name the wrong part) stay in one issue: the title says what they share, and the description lists every one. For example:
+
+*   Too long: `"summary": "R12, a 100 Ω 0603 resistor rated 0.1 W, dissipates 0.64 W from the 8 V across it whenever the lamp is on."`
+*   Right: `"summary": "R12 is overloaded when the lamp is on."`, with `"description": "R12 sets the current through the lamp, which stays on while the door is open.\n\nR12 is a 100 Ω 0603 resistor rated 0.1 W. With the lamp on it has 8 V across it and dissipates 0.64 W.\n\nThat is more than six times its rating, so it is likely to burn out."`
 
 **Write `description` as short paragraphs separated by a blank line** (`\n\n` in the JSON): first what this circuit is for and what the design intends, then the facts in this design, then the consequence. Start with this circuit, not a general remark about why such things matter. The report shows each paragraph separately, so a reader who is not an electrical engineer can follow it one step at a time. Calculations go in evidence rows (Part Data rule 8), not here. Name a sheet ("the note on sheet 2") only when the design has more than one.
 
@@ -350,7 +353,7 @@ When an issue lists several mistakes, the facts paragraph has one line per mista
 
     This produces a self-contained HTML checklist beside the findings file, `exports/<design>/<project_name>-review.html`, headed by the design version the review describes, and copies the run (all but the datasheet PDFs) to `exports/<design>/history/<timestamp>/`. Users triage each issue there as Open/Accept/Ignore. Verified checks and cross-checks render as read-only sections. It also writes `thomsonlint-proof.json` there, a record of the run for pull requests; don't edit or cite it.
 
-    e.  **Open the final message with "Review complete."**, then present a summary table to the user listing each issue with severity, rule ID, and one-line summary; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
+    e.  **Open the final message with "Review complete."**, then present a summary table to the user listing each issue with severity, rule ID, and its `summary` as written in the findings; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
 
 If you have understood all these steps, acknowledge it and begin with the "Pre-Review Assessment" of the user's uploaded files.
 
@@ -5676,7 +5679,7 @@ before beginning the review.
         "rule_id": "DFT_TP_001",
         "severity": "Minor",
         "domain": "DFT",
-        "summary": "Missing test point for the 3.3V power rail.",
+        "summary": "The main power rail has no test point.",
         "recommended_actions": [
           "Add a dedicated test pad (e.g., SMD test point or via) on the 3.3V rail for easier debugging and measurement during bring-up."
         ]
@@ -5862,13 +5865,13 @@ before beginning the review.
     {
       "id": "EX_AERO_001",
       "title": "Unstaked relays on aerobatic-aircraft board",
-      "description": "An RV-class aerobatic-aircraft auxiliary controller has two TE V23086 SPDT relays (~4 g each) and an 8 mm-diameter Nichicon polymer-hybrid bulk cap (~3 g). The components are reflowed normally but no RTV staking, mechanical clamp, or strap is specified in the work instructions. The board is rated for +6/-3 G aerobatic loading with 10-500 Hz random vibration per IEC 60068-2-6. Within ~200 flight hours, lead fatigue cracks the K1 coil leads at the solder meniscus. Detection: lead fatigue striations visible on cross-section; intermittent FILL operation in flight followed by complete relay failure.",
+      "description": "An RV-class aerobatic-aircraft auxiliary controller has two TE V23086 SPDT relays (~4 g each) and an 8 mm-diameter Nichicon polymer-hybrid bulk cap (~3 g). The components are reflowed normally but no RTV staking, mechanical clamp, or strap is specified in the work instructions. The board is rated for +6/-3 G aerobatic loading with 10-500 Hz random vibration per IEC 60068-2-6. Within ~200 flight hours, lead fatigue cracks the K1 coil leads at the solder meniscus. Detection: lead fatigue striations visible on cross-section; intermittent FILL operation in flight followed by complete relay failure. K1, K2 and C1 are held only by their solder fillets.",
       "triggered_rules": ["AERO_VIB_001"],
       "expected_issue": {
         "rule_id": "AERO_VIB_001",
         "severity": "Critical",
         "domain": "Aerospace",
-        "summary": "Relays K1, K2 (>3 g) and bulk cap C1 (>3 g) lack mechanical retention beyond solder fillet on a vibration-rated board.",
+        "summary": "Relays K1, K2 and capacitor C1 have no staking.",
         "recommended_actions": [
           "Apply RTV silicone (MG Chemicals 4226A or Dow CV-2566) at two opposite leads of K1, K2, and at the C1 body-to-PCB joint, per AS-50881 Method 13.",
           "Allow 24 hours ambient cure before any vibration testing or shipment.",
@@ -5880,13 +5883,13 @@ before beginning the review.
     {
       "id": "EX_AERO_002",
       "title": "LM74700-Q1 aircraft-bus controller without input TVS",
-      "description": "A 14 V aircraft-bus LED controller uses an LM74700-Q1 ideal-diode controller driving an N-FET for reverse-polarity protection. The schematic does not include any input-side transient-voltage suppressor on the VIN_RAW net before the LM74700 ANODE pin. The aircraft has a 60 A belt-driven alternator. On the first hard alternator-disconnect event (a contactor opens with the field still energized), VIN_RAW spikes to ~85 V for ~250 ms. The LM74700-Q1 ANODE absolute-max is 80 V; the IC is destroyed, taking the FET with it. The board is 100 % field-failure on the FIRST load-dump event, not a wear-out mode. The LM74700 datasheet figure 8-1 (typical application) shows the required input TVS but the designer treated it as optional.",
+      "description": "A 14 V aircraft-bus LED controller uses an LM74700-Q1 ideal-diode controller driving an N-FET for reverse-polarity protection. The schematic does not include any input-side transient-voltage suppressor on the VIN_RAW net before the LM74700 ANODE pin. The aircraft has a 60 A belt-driven alternator. On the first hard alternator-disconnect event (a contactor opens with the field still energized), VIN_RAW spikes to ~85 V for ~250 ms. The LM74700-Q1 ANODE absolute-max is 80 V; the IC is destroyed, taking the FET with it. The board is 100 % field-failure on the FIRST load-dump event, not a wear-out mode. The LM74700 datasheet figure 8-1 (typical application) shows the required input TVS but the designer treated it as optional. An input TVS must clamp the ISO 7637-2 / DO-160 transients below the ANODE pin's 80 V limit.",
       "triggered_rules": ["AERO_TVS_001"],
       "expected_issue": {
         "rule_id": "AERO_TVS_001",
         "severity": "Critical",
         "domain": "Aerospace",
-        "summary": "LM74700-Q1 ANODE pin (80 V abs-max) lacks ISO 7637-2 / DO-160 input TVS clamping; alternator field-decay will destroy the IC.",
+        "summary": "The ideal-diode controller's input has no TVS.",
         "recommended_actions": [
           "Add a Vishay SMCJ18CA-E3/57T (1500 W, 18 V working, 29.2 V clamp at 51.7 A) bidirectional TVS on VIN_RAW within 50 mm of the LM74700 ANODE pin.",
           "Verify clamp voltage Vc(IPP) is below 80 V with at least 1.5x derating margin.",
@@ -5904,7 +5907,7 @@ before beginning the review.
         "rule_id": "AERO_TERM_001",
         "severity": "Major",
         "domain": "Aerospace",
-        "summary": "All six J* turret posts will be encapsulated by HumiSeal 1A33A during blanket coat; no masking specified in work order.",
+        "summary": "The conformal coating will insulate the turret terminals.",
         "recommended_actions": [
           "Add a 'MASK during coat' line item to the fab work-order listing every J* turret post and every NPTH mounting hole.",
           "Specify HumiSeal MSK1500 latex peelable mask or Kapton dots cut to ~10 mm diameter for each turret.",
@@ -5916,13 +5919,13 @@ before beginning the review.
     {
       "id": "EX_AERO_004",
       "title": "Class 3 environmental sensor built with SAC305 and pure-tin lead finishes",
-      "description": "A NASA Class 3 environmental sensor module is fabricated by a CM that defaults to lead-free SAC305 reflow. The BOM specifies Yageo RC0603 resistors with the standard 'F' (pure-tin) lead-finish suffix instead of the JESD201 Class 1A whisker-tested 'E3' suffix. Within ~18 months at +25 C / 5 % RH bench storage, conductive tin whiskers grow on the 0402 termination plating and bridge the adjacent 8 mil traces of an analog-front-end network, intermittently shorting the ADC reference. Because the failure is intermittent and humidity-dependent, it survives initial QA and ships. After deep thermal cycling in service, several SAC305 0805 cap joints also crack at the heel fillet, producing additional intermittent opens. Both failures trace back to the wrong solder alloy and lead-finish for a Class 3 aerospace assembly.",
+      "description": "A NASA Class 3 environmental sensor module is fabricated by a CM that defaults to lead-free SAC305 reflow. The BOM specifies Yageo RC0603 resistors with the standard 'F' (pure-tin) lead-finish suffix instead of the JESD201 Class 1A whisker-tested 'E3' suffix. Within ~18 months at +25 C / 5 % RH bench storage, conductive tin whiskers grow on the 0402 termination plating and bridge the adjacent 8 mil traces of an analog-front-end network, intermittently shorting the ADC reference. Because the failure is intermittent and humidity-dependent, it survives initial QA and ships. After deep thermal cycling in service, several SAC305 0805 cap joints also crack by brittle fracture at the heel fillet, producing additional intermittent opens. Both failures trace back to the wrong solder alloy and lead-finish for a Class 3 aerospace assembly.",
       "triggered_rules": ["AERO_SLD_001"],
       "expected_issue": {
         "rule_id": "AERO_SLD_001",
         "severity": "Critical",
         "domain": "Aerospace",
-        "summary": "Class 3 aerospace board built with SAC305 and pure-tin lead finishes; tin whiskers and SAC305 brittle fracture are predictable in-service failures.",
+        "summary": "The solder alloy and lead finishes are wrong for Class 3.",
         "recommended_actions": [
           "Re-spec the fab order to Sn63/Pb37 eutectic solder, citing the IPC J-STD-001 Class 3 Pb-bearing exemption.",
           "Replace pure-tin parts on the BOM with JESD201 Class 1A whisker-tested equivalents (Vishay -E3 / -M3, ON Semi -G3, etc.).",
@@ -5940,7 +5943,7 @@ before beginning the review.
         "rule_id": "AERO_RPP_001",
         "severity": "Critical",
         "domain": "Aerospace",
-        "summary": "28 V aircraft DC-bus board has only a bare SS54 Schottky for reverse-polarity protection; first reverse-jumper event open-fails the diode and disables the load.",
+        "summary": "Reverse-polarity protection relies on a single series Schottky diode.",
         "recommended_actions": [
           "Replace the SS54 with an ideal-diode controller (TI LM74700-Q1, AEC-Q100 grade 1) driving an external low-Rds(on) AEC-Q101 N-FET (e.g. IPB180N04S4-H0 D2PAK).",
           "Tie the controller's EN pin to the ANODE per its datasheet typical-application figure for always-on operation; add a 10 kOhm gate-source resistor.",
@@ -5958,7 +5961,7 @@ before beginning the review.
         "rule_id": "AERO_GND_001",
         "severity": "Major",
         "domain": "Aerospace",
-        "summary": "Aircraft DC-bus monitor has four chassis-bonded NPTH mount holes with no copper keepout; mount screws form intermittent parallel ground returns alongside the dedicated GND turret.",
+        "summary": "The mounting holes have no copper keepout.",
         "recommended_actions": [
           "Add a 4 mm radius copper keepout zone around every NPTH mounting hole on every copper layer (F.Cu, In1.Cu, In2.Cu, B.Cu).",
           "Confirm the dedicated GND turret terminal remains the single chassis-to-PCB-GND bonding point; document this in the install drawing so maintenance does not bond additional mount points.",
@@ -5976,7 +5979,7 @@ before beginning the review.
         "rule_id": "COMP_REG_001",
         "severity": "Major",
         "domain": "Component",
-        "summary": "AMS1117 LDO with >1 V real dropout and poor transient response powers a 3.3 V rail from a 3.7 V Li-ion cell; rail sags out of regulation during battery discharge and Wi-Fi TX bursts cause brownout resets.",
+        "summary": "The regulator drops out before the battery is empty.",
         "recommended_actions": [
           "Replace the AMS1117 with a modern LDO with genuine low dropout (under ~250 mV at load) and fast transient response, sized for the worst-case Wi-Fi TX burst current.",
           "Verify dropout at actual load current against the battery's end-of-discharge voltage, not the headline datasheet number.",
@@ -5993,7 +5996,7 @@ before beginning the review.
         "rule_id": "PROD_SOURCE_001",
         "severity": "Major",
         "domain": "Production",
-        "summary": "The critical MCU is single-sourced, marked NRND, and has no identified second source or pin-compatible alternate; the layout is committed to its footprint, exposing the production run to obsolescence and last-time-buy risk.",
+        "summary": "The MCU is near end of life with no second source.",
         "recommended_actions": [
           "Check the MCU's lifecycle status and select an active part with a published longevity program, or identify a pin-compatible alternate before design freeze.",
           "Confirm production-quantity stock and lead time at an authorized distributor, not just sample availability.",
@@ -6010,7 +6013,7 @@ before beginning the review.
         "rule_id": "PROD_COST_001",
         "severity": "Advisory",
         "domain": "Production",
-        "summary": "Cost was estimated parts-only with no landed-cost target driving the design; assembly, test time, scrap, duties, and shipping were omitted, and the true per-unit cost exceeded the selling-price-derived target only after tooling was committed.",
+        "summary": "Product cost was estimated from parts alone.",
         "recommended_actions": [
           "Set a target manufacturing cost worked backward from the selling price and drive the design toward it from day one.",
           "Calculate total landed cost per unit including assembly, test time, scrap, duties, and shipping, and re-cost at each revision.",
@@ -6027,7 +6030,7 @@ before beginning the review.
         "rule_id": "PROD_ENV_001",
         "severity": "Major",
         "domain": "Production",
-        "summary": "Validation stopped at room temperature on the bench; the battery was never characterized over temperature and the assembly was never vibration-tested, so cold capacity fade, cold brownout, and vibration-induced solder-joint cracking surface only in the field.",
+        "summary": "Validation covered only room temperature on the bench.",
         "recommended_actions": [
           "Characterize battery capacity and regulator dropout headroom across the full temperature range, including end-of-discharge in the cold.",
           "Run vibration and thermal-cycle testing on solder joints, with particular attention to heavy components and connectors.",
@@ -6044,7 +6047,7 @@ before beginning the review.
         "rule_id": "PROD_CERT_001",
         "severity": "Major",
         "domain": "Production",
-        "summary": "Target-market certification was not planned and the layout was not designed for emissions margin (return paths over splits, no edge stitching), so the first FCC scan fails and forces a board re-spin, fresh prototypes, and an unbudgeted retest.",
+        "summary": "The layout was not designed to pass emissions testing.",
         "recommended_actions": [
           "Identify required certifications for the target markets early and follow their guidelines during initial design.",
           "Design the layout for EMI/EMC margin by applying the EMC return-path, stitching, and high-speed routing rules before the scan.",
@@ -6061,7 +6064,7 @@ before beginning the review.
         "rule_id": "PWR_TRACE_003",
         "severity": "Major",
         "domain": "Power",
-        "summary": "8 A continuous motor supply routed on a 1 mm 1 oz trace (roughly a 2 A geometry per IPC-2152), with an unevaluated neckdown at the driver pad and no derating for the sealed enclosure.",
+        "summary": "The motor supply trace is too narrow for its current.",
         "recommended_actions": [
           "Recalculate the trace with an IPC-2152-based tool for 8 A continuous at worst-case ambient and apply a 15-20% margin.",
           "Widen the trace or move to 2-3 oz copper or a dedicated pour, and evaluate the pad neckdown separately.",
@@ -6078,7 +6081,7 @@ before beginning the review.
         "rule_id": "PWR_VIA_001",
         "severity": "Major",
         "domain": "Power",
-        "summary": "6 A buck output changes layers through a single via rated for roughly 500 mA, concentrating the full current in one plated barrel.",
+        "summary": "The buck output changes layers through a single via.",
         "recommended_actions": [
           "Replace the single via with an array sized at roughly 500 mA per via plus margin (a dozen or more vias for 6 A).",
           "Place the array directly at the output pad or pour region so current does not funnel through a narrow neck.",
@@ -6095,7 +6098,7 @@ before beginning the review.
         "rule_id": "PWR_POUR_001",
         "severity": "Major",
         "domain": "Power",
-        "summary": "The 12 V input pour carries its full current through a 0.6 mm neck between clearance keepouts, and the power connector joins the pour through standard thermal-relief spokes.",
+        "summary": "The input power path narrows at a neck and thermal spokes.",
         "recommended_actions": [
           "Rework the placement or keepouts so the pour maintains adequate width along the whole current path, verified per IPC-2152.",
           "Use solid or wide-spoke connections on the power connector pads, balancing solderability against current capacity.",
@@ -6106,13 +6109,13 @@ before beginning the review.
     {
       "id": "EX_EMC_004",
       "title": "Star grounding imposed on a board with USB and fast clocks",
-      "description": "A mixed-signal board with a USB 2.0 high-speed interface and a 48 MHz clocked MCU is laid out with a star-ground scheme: analog, digital, and power grounds run as long radial branches meeting at a single point near the connector. The USB pair and clock traces cross between the separated ground regions, so their return currents detour through the distant star point; the gaps behave like slot radiators, and the several-centimeter branches add tens of nanohenries of return inductance. A mounting hole also bridges the analog and power branches, silently defeating the single point.",
+      "description": "A mixed-signal board with a USB 2.0 high-speed interface and a 48 MHz clocked MCU is laid out with a star-ground scheme: analog, digital, and power grounds run as long radial branches meeting at a single point near the connector. The USB pair and clock traces cross between the separated ground regions, so their return currents detour through the distant star point; the gaps behave like slot radiators, and the several-centimeter branches add tens of nanohenries of return inductance. A mounting hole also bridges the analog and power branches, silently defeating the single point. The long branches also form loops that act as antennas.",
       "triggered_rules": ["EMC_GND_001"],
       "expected_issue": {
         "rule_id": "EMC_GND_001",
         "severity": "Major",
         "domain": "EMC",
-        "summary": "Star grounding applied to a board carrying USB high-speed and a 48 MHz clock: signals cross split ground regions, long branches form antenna loops, and a mounting hole creates an unintended secondary ground connection.",
+        "summary": "Star grounding is used on a board with high-speed signals.",
         "recommended_actions": [
           "Replace the board-wide star scheme with a continuous ground plane so USB and clock return currents stay beneath their traces.",
           "Retain only local single-point or Kelvin connections where genuinely needed (current sense, precision reference), per the component datasheets.",
@@ -6129,7 +6132,7 @@ before beginning the review.
         "rule_id": "COMP_SENSOR_001",
         "severity": "Major",
         "domain": "Component",
-        "summary": "DHT22 in a production design: +/-2 C accuracy, batch-to-batch disagreement, and a timing-fragile nonstandard protocol produce bad data, support tickets, and returns.",
+        "summary": "The prototype's humidity sensor is not suited to production.",
         "recommended_actions": [
           "Replace with a factory-calibrated I2C sensor specified across the full operating range: Sensirion SHT40/SHT41, TI HDC3020, or Bosch BME280 if barometric pressure is also wanted.",
           "Screen the replacement against the five production filters (accuracy, lifecycle, compliance, power, safety) before locking the layout."
@@ -6145,7 +6148,7 @@ before beginning the review.
         "rule_id": "COMP_SENSOR_001",
         "severity": "Critical",
         "domain": "Component",
-        "summary": "ACS712 hobby module carries mains through traces without required creepage/clearance or reinforced isolation, with exposed terminals: a shock hazard, fire hazard, and automatic certification failure.",
+        "summary": "The current-sensor module has no safe isolation from mains.",
         "recommended_actions": [
           "Replace the module with a shunt plus TI AMC1302 isolated amplifier laid out on the product PCB with proper creepage and clearance, a current transformer that keeps mains off the board entirely, an Allegro ACS37800 integrated correctly, or a certified energy-metering module.",
           "Verify isolation, spacing, and certification requirements for the target markets before layout (see PROD_CERT_001)."
@@ -6155,13 +6158,13 @@ before beginning the review.
     {
       "id": "EX_EMC_005",
       "title": "Ground pour under a Wi-Fi module's antenna",
-      "description": "A product uses a pre-certified ESP32 module placed in the middle of a 4-layer board, with the bottom ground pour and an inner-layer plane running under the module's PCB antenna, and a metal standoff 3 mm from it. Range in the field is a fraction of the dev board's.",
+      "description": "A product uses a pre-certified ESP32 module placed in the middle of a 4-layer board, with the bottom ground pour and an inner-layer plane running under the module's PCB antenna, and a metal standoff 3 mm from it. Range in the field is a fraction of the dev board's. That copper and the standoff are inside the module's datasheet antenna keepout, which detunes the antenna and voids the conditions of the module's certification.",
       "triggered_rules": ["EMC_ANT_001"],
       "expected_issue": {
         "rule_id": "EMC_ANT_001",
         "severity": "Critical",
         "domain": "EMC",
-        "summary": "Copper on all layers and a metal standoff sit inside the module's datasheet antenna keepout, detuning the antenna and voiding the conditions of the module's certification.",
+        "summary": "Copper and a metal standoff sit inside the antenna keepout.",
         "recommended_actions": [
           "Move the module to the board edge with the antenna overhanging or over the datasheet keepout, cleared on every layer.",
           "Relocate the metal standoff out of the antenna's near field."
@@ -6171,13 +6174,13 @@ before beginning the review.
     {
       "id": "EX_SCH_001",
       "title": "Four sensor breakouts each adding 4.7k I2C pull-ups on a 5 V bus",
-      "description": "A 5 V I2C bus carries four sensor breakout boards, each with its own 4.7k pull-ups on SDA and SCL, plus 4.7k pull-ups on the main board. The bus drops bits intermittently.",
+      "description": "A 5 V I2C bus carries four sensor breakout boards, each with its own 4.7k pull-ups on SDA and SCL, plus 4.7k pull-ups on the main board. The bus drops bits intermittently. The five pull-ups in parallel (~940 ohm) need ~5 mA to pull low at 5 V, above the I2C 3 mA guaranteed sink current.",
       "triggered_rules": ["SCH_I2C_003"],
       "expected_issue": {
         "rule_id": "SCH_I2C_003",
         "severity": "Major",
         "domain": "Schematic",
-        "summary": "Five 4.7k pull-ups in parallel (~940 ohm) need ~5 mA to pull low at 5 V, above the I2C 3 mA guaranteed sink current.",
+        "summary": "The I2C bus has too many pull-ups in parallel.",
         "recommended_actions": [
           "Keep one set of pull-ups on the main board and remove the module pull-ups.",
           "Size the remaining pull-up between the sink-current minimum and the rise-time maximum."
@@ -6187,13 +6190,13 @@ before beginning the review.
     {
       "id": "EX_SCH_002",
       "title": "18 pF load caps on an 18 pF crystal feeding a BLE radio",
-      "description": "A BLE SoC's 32 MHz crystal is specified for CL = 18 pF, and the schematic places two 18 pF load capacitors on it.",
+      "description": "A BLE SoC's 32 MHz crystal is specified for CL = 18 pF, and the schematic places two 18 pF load capacitors on it. The crystal sees ~9 pF plus stray instead of 18 pF, which pulls the reference high, so the radio's channel frequency can fall outside the certification limit.",
       "triggered_rules": ["SCH_XTAL_001"],
       "expected_issue": {
         "rule_id": "SCH_XTAL_001",
         "severity": "Major",
         "domain": "Schematic",
-        "summary": "The crystal sees ~9 pF plus stray instead of 18 pF, pulling the reference high so the radio's channel frequency can fall outside the certification limit.",
+        "summary": "The crystal's load capacitors are too small.",
         "recommended_actions": [
           "Use C = 2 x (CL - Cstray), about 27-30 pF with ~3-4.5 pF stray.",
           "Measure the oscillator frequency on the first prototype."
@@ -6203,13 +6206,13 @@ before beginning the review.
     {
       "id": "EX_SCH_003",
       "title": "ESP32 MTDI strap shared with an SD-card pull-up",
-      "description": "An ESP32 design routes the SD card's data line, with its required 10k pull-up, to GPIO12 (MTDI), which straps the flash supply voltage at reset. Some units fail to boot with flash errors.",
+      "description": "An ESP32 design routes the SD card's data line, with its required 10k pull-up, to GPIO12 (MTDI), which straps the flash supply voltage at reset. Some units fail to boot with flash errors. The pull-up overrides MTDI's weak internal pull-down during the reset window, which selects the wrong flash voltage on those units.",
       "triggered_rules": ["SCH_STRAP_001"],
       "expected_issue": {
         "rule_id": "SCH_STRAP_001",
         "severity": "Major",
         "domain": "Schematic",
-        "summary": "The SD pull-up overrides MTDI's weak internal pull-down during the reset window, selecting the wrong flash voltage on some units.",
+        "summary": "The SD-card pull-up overrides a boot strapping pin.",
         "recommended_actions": [
           "Move the SD line off MTDI, or burn the flash-voltage eFuse so the strap is ignored.",
           "Pull every strapping pin to its required level and confirm no other circuit can override it during reset."
@@ -6219,13 +6222,13 @@ before beginning the review.
     {
       "id": "EX_SCH_004",
       "title": "3.3 V MCU UART driving a 5 V module's RX directly",
-      "description": "A 3.3 V MCU's TX connects straight to a 5 V CMOS module's RX, and the module's TX connects straight back to the MCU's RX pin, which is not 5 V tolerant.",
+      "description": "A 3.3 V MCU's TX connects straight to a 5 V CMOS module's RX, and the module's TX connects straight back to the MCU's RX pin, which is not 5 V tolerant. 3.3 V is below the 5 V input's 3.5 V VIH (marginal high on some units), and the module's 5 V TX back-feeds the MCU's 3.3 V rail through the input protection diode.",
       "triggered_rules": ["SCH_LVL_001"],
       "expected_issue": {
         "rule_id": "SCH_LVL_001",
         "severity": "Major",
         "domain": "Schematic",
-        "summary": "3.3 V is below the 5 V input's 3.5 V VIH (marginal high on some units), and the module's 5 V TX back-feeds the MCU's 3.3 V rail through the input protection diode.",
+        "summary": "The MCU and module UARTs use incompatible logic levels.",
         "recommended_actions": [
           "Use a level translator, or a divider on the 5 V-to-3.3 V line and a MOSFET with pull-up on the 3.3 V-to-5 V line."
         ]
@@ -6234,7 +6237,7 @@ before beginning the review.
     {
       "id": "EX_PWR_008",
       "title": "Li-ion charger with its thermistor input tied to a fixed resistor",
-      "description": "A single-cell Li-ion product uses a linear charger IC, but the TS pin is tied to a fixed 10k resistor to ground instead of a thermistor on the cell. The bare cell has no protection IC.",
+      "description": "A single-cell Li-ion product uses a linear charger IC, but the TS pin is tied to a fixed 10k resistor to ground instead of a thermistor on the cell. The bare cell has no protection IC. The charger therefore sees a constant room temperature, so it will charge below freezing and when the cell is hot, and nothing stops over-discharge or a short.",
       "triggered_rules": [
         "PWR_BATT_001"
       ],
@@ -6242,7 +6245,7 @@ before beginning the review.
         "rule_id": "PWR_BATT_001",
         "severity": "Critical",
         "domain": "Power",
-        "summary": "The fixed resistor makes the charger see a constant room temperature, so it will charge below freezing and when the cell is hot; with no protection circuit, nothing stops over-discharge or a short.",
+        "summary": "The cell has no temperature sensing or protection circuit.",
         "recommended_actions": [
           "Connect TS to an NTC thermistor in contact with the cell and verify the charge-temperature window.",
           "Use a protected pack, or add a protection IC and FETs to the bare cell."
@@ -6252,7 +6255,7 @@ before beginning the review.
     {
       "id": "EX_COMP_004",
       "title": "LDO output capacitor below minimum at DC bias",
-      "description": "A 5 V LDO output uses a single 10 uF, 6.3 V, 0603 X5R capacitor. The LDO datasheet requires at least 4.7 uF effective output capacitance for stability.",
+      "description": "A 5 V LDO output uses a single 10 uF, 6.3 V, 0603 X5R capacitor. The LDO datasheet requires at least 4.7 uF effective output capacitance for stability. At 5 V bias the part delivers roughly 3 uF, so the LDO may oscillate.",
       "triggered_rules": [
         "COMP_CAP_007"
       ],
@@ -6260,7 +6263,7 @@ before beginning the review.
         "rule_id": "COMP_CAP_007",
         "severity": "Major",
         "domain": "Component",
-        "summary": "At 5 V bias the part delivers roughly 3 uF, below the regulator's 4.7 uF minimum, so the LDO may oscillate.",
+        "summary": "The LDO has too little output capacitance under DC bias.",
         "recommended_actions": [
           "Check the manufacturer's DC bias curve at 5 V and choose a larger package or higher-voltage part, or add a second capacitor, so effective capacitance meets the minimum."
         ]
@@ -6269,7 +6272,7 @@ before beginning the review.
     {
       "id": "EX_PWR_009",
       "title": "AMS1117 on the always-on rail of a sleeping battery product",
-      "description": "A battery sensor that sleeps most of the time powers its MCU from an AMS1117 on a 1,000 mAh cell, with a 100k/100k battery-sense divider permanently connected.",
+      "description": "A battery sensor that sleeps most of the time powers its MCU from an AMS1117 on a 1,000 mAh cell, with a 100k/100k battery-sense divider permanently connected. The AMS1117's ~5 mA quiescent current alone drains the battery in about 8 days regardless of how well the MCU sleeps, and the divider adds a constant ~20 uA.",
       "triggered_rules": [
         "PWR_IQ_001",
         "COMP_REG_001"
@@ -6278,7 +6281,7 @@ before beginning the review.
         "rule_id": "PWR_IQ_001",
         "severity": "Major",
         "domain": "Power",
-        "summary": "The AMS1117's ~5 mA quiescent current alone drains the battery in about 8 days regardless of how well the MCU sleeps; the divider adds a constant ~20 uA.",
+        "summary": "The regulator's quiescent current drains the battery during sleep.",
         "recommended_actions": [
           "Replace the AMS1117 with a regulator drawing about 1 uA quiescent.",
           "Switch the divider with a FET or raise its value, then measure sleep current on the prototype."
@@ -6288,7 +6291,7 @@ before beginning the review.
     {
       "id": "EX_PWR_010",
       "title": "Unprotected 5 V barrel-jack input",
-      "description": "A 5 V product takes power from a standard barrel jack straight into its 3.3 V regulator and USB-powered peripherals, with no diode, MOSFET, TVS, or fuse.",
+      "description": "A 5 V product takes power from a standard barrel jack straight into its 3.3 V regulator and USB-powered peripherals, with no diode, MOSFET, TVS, or fuse. A reversed-polarity or 12 V adapter that fits the same jack destroys the board, and a short downstream can burn traces.",
       "triggered_rules": [
         "PWR_INPUT_001",
         "PWR_TVS_001",
@@ -6298,7 +6301,7 @@ before beginning the review.
         "rule_id": "PWR_INPUT_001",
         "severity": "Major",
         "domain": "Power",
-        "summary": "A reversed-polarity or 12 V adapter that fits the same jack destroys the board, and a short downstream can burn traces.",
+        "summary": "The power jack has no input protection.",
         "recommended_actions": [
           "Add reverse-polarity protection (P-MOSFET or Schottky), an overvoltage-protection switch, a TVS at the jack, and a fuse or PTC sized for the traces and wiring."
         ]
@@ -6307,13 +6310,13 @@ before beginning the review.
     {
       "id": "EX_PWR_011",
       "title": "Motor-driver net: pad neck-down acceptable, long narrow run is not",
-      "description": "A 3 A motor-driver output net is routed 2.5 mm wide on the outer layer up to an HTSSOP-16 driver, then necks down to 0.4 mm for the last 0.8 mm onto the 0.45 mm-wide pin pad; the export reports min_width_mm = 0.4 for the net. Elsewhere on the same net, a 0.4 mm segment runs 18 mm between two connectors to clear a via field. Copper weight is not in the stackup export. The short neck at the pad is cooled by the wide trace and the package and is normal practice; the 18 mm run behaves like a free 0.4 mm trace and is roughly a 1 A geometry on assumed 1 oz copper.",
+      "description": "A 3 A motor-driver output net is routed 2.5 mm wide on the outer layer up to an HTSSOP-16 driver, then necks down to 0.4 mm for the last 0.8 mm onto the 0.45 mm-wide pin pad; the export reports min_width_mm = 0.4 for the net. Elsewhere on the same net, a 0.4 mm segment runs 18 mm between two connectors to clear a via field. Copper weight is not in the stackup export. The short neck at the pad is cooled by the wide trace and the package and is normal practice; the 18 mm run behaves like a free 0.4 mm trace and is roughly a 1 A geometry on assumed 1 oz copper. Only that 18 mm run is the finding: it is undersized for 3 A.",
       "triggered_rules": ["PWR_TRACE_003"],
       "expected_issue": {
         "rule_id": "PWR_TRACE_003",
         "severity": "Major",
         "domain": "Power",
-        "summary": "The net's 0.4 mm minimum width is flagged only for the 18 mm run between the connectors, which is undersized for 3 A on assumed 1 oz copper; the 0.8 mm neck-down onto the HTSSOP pad is acceptable and is not the finding.",
+        "summary": "The motor output net is too narrow between the connectors.",
         "recommended_actions": [
           "Widen the 18 mm run (or add a parallel trace or pour on another layer) to the IPC-2152 width for 3 A with derating.",
           "Leave the short pad neck-down as is; confirm its voltage drop and dissipation are small at 3 A.",
@@ -6324,7 +6327,7 @@ before beginning the review.
     {
       "id": "EX_EMC_006",
       "title": "USB and sensor-cable connectors on opposite board edges",
-      "description": "A product places its USB connector on the left edge and a sensor cable connector on the right edge, with a buck converter and MCU clock between them. It fails radiated emissions at the clock harmonics.",
+      "description": "A product places its USB connector on the left edge and a sensor cable connector on the right edge, with a buck converter and MCU clock between them. It fails radiated emissions at the clock harmonics. Ground voltage differences across the board drive the two cables as a dipole antenna, radiating the noise of the circuits between them.",
       "triggered_rules": [
         "EMC_CONN_001"
       ],
@@ -6332,7 +6335,7 @@ before beginning the review.
         "rule_id": "EMC_CONN_001",
         "severity": "Major",
         "domain": "EMC",
-        "summary": "Ground voltage differences across the board drive the two cables as a dipole antenna, radiating the noise of the circuits between them.",
+        "summary": "Cable connectors sit on opposite edges of the board.",
         "recommended_actions": [
           "Move both connectors to one edge, or keep the noisy circuits out from between them and add ground/shield bonding and filtering at each connector."
         ]

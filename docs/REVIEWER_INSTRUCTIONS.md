@@ -264,7 +264,7 @@ The deliverable of this review is the findings JSON and the HTML report — NOT 
 
 3.  **Chat output during the review is limited to:**
     *   One-line progress notes (e.g., "Reading 4 datasheets in parallel.")
-    *   The final summary table (severity, rule ID, one-line summary)
+    *   The final summary table (severity, rule ID, the issue's `summary`)
     *   The validator's coverage report
     *   Paths to the generated findings JSON and HTML report
 
@@ -293,7 +293,10 @@ Every row must set `source`. The validator (see closing step) cross-references `
 
 **Never embed parameter tables in the `description` string.** They will not render correctly and the validator cannot count them. Use `evidence[]`.
 
-**Give each issue one problem, and state it in the `summary` as one plain sentence** that makes sense without opening the card: what is wrong, and where. Leave the details and the reasoning to the description. Problems that need different kinds of fix, or have different consequences, are separate issues. Several small mistakes of the same kind with the same consequence (e.g. notes that name the wrong part) stay in one issue: the summary says which or how many, and what they share, and the description lists them.
+**Give each issue one problem, and make its `summary` a title: one very short, plain sentence, about ten words or fewer, saying only what is wrong and where.** It is a clue to the problem, not the finding. Reference designators and net names may stay, and must when they are what tells two issues apart. Voltages, currents, values, ratings, part numbers, examples, reasoning and consequences go in the `description`, and it must state every detail the title leaves out. Problems that need different kinds of fix, or have different consequences, are separate issues. Several small mistakes of the same kind with the same consequence (e.g. notes that name the wrong part) stay in one issue: the title says what they share, and the description lists every one. For example:
+
+*   Too long: `"summary": "R12, a 100 Ω 0603 resistor rated 0.1 W, dissipates 0.64 W from the 8 V across it whenever the lamp is on."`
+*   Right: `"summary": "R12 is overloaded when the lamp is on."`, with `"description": "R12 sets the current through the lamp, which stays on while the door is open.\n\nR12 is a 100 Ω 0603 resistor rated 0.1 W. With the lamp on it has 8 V across it and dissipates 0.64 W.\n\nThat is more than six times its rating, so it is likely to burn out."`
 
 **Write `description` as short paragraphs separated by a blank line** (`\n\n` in the JSON): first what this circuit is for and what the design intends, then the facts in this design, then the consequence. Start with this circuit, not a general remark about why such things matter. The report shows each paragraph separately, so a reader who is not an electrical engineer can follow it one step at a time. Calculations go in evidence rows (Part Data rule 8), not here. Name a sheet ("the note on sheet 2") only when the design has more than one.
 
@@ -350,6 +353,6 @@ When an issue lists several mistakes, the facts paragraph has one line per mista
 
     This produces a self-contained HTML checklist beside the findings file, `exports/<design>/<project_name>-review.html`, headed by the design version the review describes, and copies the run (all but the datasheet PDFs) to `exports/<design>/history/<timestamp>/`. Users triage each issue there as Open/Accept/Ignore. Verified checks and cross-checks render as read-only sections. It also writes `thomsonlint-proof.json` there, a record of the run for pull requests; don't edit or cite it.
 
-    e.  **Open the final message with "Review complete."**, then present a summary table to the user listing each issue with severity, rule ID, and one-line summary; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
+    e.  **Open the final message with "Review complete."**, then present a summary table to the user listing each issue with severity, rule ID, and its `summary` as written in the findings; the validator coverage line ("N/N inputs cited, K rules covered"); and paths to the generated findings JSON and HTML report.
 
 If you have understood all these steps, acknowledge it and begin with the "Pre-Review Assessment" of the user's uploaded files.

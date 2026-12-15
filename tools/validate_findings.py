@@ -363,7 +363,7 @@ DATASHEET_FILE_ISSUE = [re.compile(p) for p in (
     rf"(?:(?:is|are|was|were) )?{_GONE}\b",
     rf"^[Mm]issing {_NAME}{_DOC}(?= for [A-Z]| in (?:the )?exports?\b|[.,;:]|$)",
     rf"\b{_DOC} file ?names?\b",
-    rf"^[A-Z]{{1,3}}\d+ lacks a {_DOC}(?=[.,;:]|$)",
+    rf"^[A-Z]{{1,3}}\d+ (?:lacks a|has no) {_DOC}(?=[.,;:]|$)",
     r"\bPDFs(?: in \S+)? (?:do not|don't) (?:correspond|belong)\b",
     r"\b(?i:leftover|left-over|orphaned) (?:(?i:datasheet) )?(?:PDFs?|(?i:datasheets))\b",
 )]
@@ -474,7 +474,7 @@ def check_part_data_rules(findings, findings_dir: Path, hard_errors, others=()):
         claim = summary + "\n" + (issue.get("description") or "")
         quoted = claim + "\n" + "\n".join(
             str(v) for ev in issue.get("evidence") or [] for k, v in ev.items() if k != "source")
-        about = issue.get("component_id") or named(summary)
+        about = issue.get("component_id") or named(summary) or named(issue.get("description") or "")
         reported = set()
         for sentence in re.split(r"(?<=[.!?;])\s+|\n+", claim):
             for subject, (words, attr_names) in ANNOTATION_SUBJECTS.items():

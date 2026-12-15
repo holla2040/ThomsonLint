@@ -18,7 +18,7 @@
       "scope": "Schematic",
       "component_id": ["Q3"],
       "net_id": ["GND", "M-"],
-      "summary": "The Q3 symbol has 3 pins for a footprint with 8 pads and an exposed pad, so some pads may be unconnected.",
+      "summary": "Q3's symbol has fewer pins than its footprint has pads.",
       "description": "Q3 (AON7544) switches the motor's M- side to GND. Its package shares the current and heat across several source and drain pads.\n\nThe schematic uses a generic FET-NCH symbol with only D, S and G pins. The board export lists pads 1-8 plus the exposed pad.\n\nIf the symbol-to-footprint pin map is wrong, only one source pad and one drain pad will be netted. RDS(on) and θJA would then be 4-5× worse.",
       "evidence": [
         { "label": "Pins 1, 2, 3", "datasheet": "Source", "design": "tied to GND polygon — verify in layout", "verdict": "unverified", "source": "exports/_shared/datasheets/FET-N - AON7544 - DFN3x3 - C315567.pdf p.1" },
@@ -42,7 +42,7 @@
       "scope": "Board",
       "component_id": ["U2"],
       "net_id": ["PS_SW", "GND"],
-      "summary": "The PS_SW trace on L1 crosses a gap in the GND plane below it.",
+      "summary": "PS_SW crosses a gap in the GND plane.",
       "description": "PS_SW is the switching node of the U2 boost converter. Its return current should flow in the GND plane directly under the trace.\n\nPS_SW is routed on L1 Top, and the stackup shows L2 GND is the plane next to it. A 1.2 mm restrict zone on L2 (a keepout) leaves a gap in that plane directly under the trace.\n\nThe return current has to detour around the gap, which increases the loop area and broadband emissions.",
       "evidence": [
         { "label": "Adjacent reference plane to L1 Top", "datasheet": "Continuous return required (EMC_PATH_001)", "design": "L2 GND (copper_stack[1])", "verdict": "ok",   "source": "exports/sample_brd-thomson-export-stack.json" },

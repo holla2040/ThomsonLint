@@ -97,11 +97,11 @@
         },
         "summary": {
           "type": "string",
-          "description": "For an issue, one plain sentence stating the one problem it reports: what is wrong and where, without the details. For a verified or cross check, a short title or result."
+          "description": "For an issue, its title: a very short clue to the one problem it reports, with the details in the description (wording rules: docs/REVIEWER_INSTRUCTIONS.md, \"What to Record Where\"). For a verified or cross check, a short title or result."
         },
         "description": {
           "type": "string",
-          "description": "Short paragraphs separated by a blank line: what the circuit is for, the facts in this design, the consequence. Several small mistakes of one kind go one per line, each starting with \"- \". Do NOT embed parameter tables here — use evidence[] so renderers can format them as real tables."
+          "description": "Short paragraphs separated by a blank line: what the circuit is for, the facts in this design (including every detail the summary leaves out), the consequence. Several small mistakes of one kind go one per line, each starting with \"- \". Do NOT embed parameter tables here — use evidence[] so renderers can format them as real tables."
         },
         "evidence": {
           "type": "array",
