@@ -21,7 +21,7 @@ Python interpreter as this script (``sys.executable``), so a venv just works.
 What it does, in order:
 
 1. Captures the design open in Fusion (issue #34): ``fusion_bridge.py ping``,
-   then ``fusion_export.py all``; the review is of the folder that capture
+   then ``fusion_export.py all --run-erc --run-drc`` (issue #37); the review is of the folder that capture
    wrote. If Fusion does not answer, it stops before anything is spent.
    With --no-capture it instead finds the design under exports/: its folder
    exports/<design>/, or a legacy flat exports/*-thomson-export-sch.json
@@ -37,7 +37,9 @@ What it does, in order:
    the envelope's ``structured_output`` to <export folder>/<project>-findings.json
 5. Repairs evidence verdicts outside the schema's list, e.g. "ok (see minor
    finding)" becomes verdict "ok" with the rest kept in the row's note (#38);
-   then validate_json.py --only <this design's findings>, then tools/gen_report.py
+   then validate_json.py --only <this design's findings>; then runs
+   tools/validate_findings.py and prints what the reviewer left unfixed,
+   without discarding the review; then tools/gen_report.py
 
 Example with overrides (PowerShell):
     $env:THOMSONLINT_MODEL = "claude-sonnet-4-6"; $env:THOMSONLINT_BUDGET = "10"
@@ -155,7 +157,10 @@ def capture_from_fusion(project: str | None, scope: str = "full") -> tuple[str, 
             "Fusion is running with the 'Fusion MCP Server' enabled and the design "
             "open, or use --no-capture (THOMSONLINT_NO_CAPTURE=1) to review the "
             "exports already in exports/.")
-    args = fusion_export.build_args(["all", "--no-board"] if scope == "sch" else ["all"])
+    # Fresh ERC / DRC before every review (issue #37). Unapproved errors are
+    # printed as a warning; they don't stop the review.
+    args = fusion_export.build_args(
+        ["all", "--run-erc"] + (["--no-board"] if scope == "sch" else ["--run-drc"]))
     if fusion_export.run(args) != 0:
         raise PipelineError("The Fusion capture failed (see above); nothing was reviewed.")
     folder = getattr(args, "_resolved_out", None)
@@ -349,6 +354,22 @@ def _run_step(cmd: list[str]) -> None:
         raise SystemExit(rc)
 
 
+def coverage_problems(findings: Path) -> list[str]:
+    """Lines to print if the finished findings still fail the validator."""
+    r = subprocess.run([sys.executable, "-X", "utf8", VALIDATOR, _rel(findings)],
+                       cwd=REPO_ROOT, capture_output=True, encoding="utf-8",
+                       errors="replace")
+    if r.returncode == 0:
+        return []
+    errors = [ln.strip()[2:] for ln in r.stdout.splitlines() if ln.startswith("  X ")]
+    if not errors:
+        return [f"      WARNING: {VALIDATOR} could not check the findings: "
+                + (r.stderr.strip().splitlines() or ["no output"])[-1]]
+    return ([f"      WARNING: the reviewer left {len(errors)} problem(s) that "
+             f"{VALIDATOR} rejects; treat these findings with care:"]
+            + [f"        - {e}" for e in errors])
+
+
 def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     p = argparse.ArgumentParser(description="ThomsonLint non-interactive review pipeline.",
                                 formatter_class=_HelpFormatter)
@@ -475,6 +496,11 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         for line in fixed:
             print(f"        {line}")
     _run_step([sys.executable, "validate_json.py", "--only", _rel(findings)])
+
+    # The reviewer runs the coverage gate itself, but may stop (or hit its
+    # budget) with problems left. Say so; don't discard a paid-for review.
+    for line in coverage_problems(findings):
+        print(line)
 
     # -- 5. Generate HTML report -------------------------------------------
     print("[6/6] Generating HTML report...", flush=True)

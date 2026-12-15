@@ -161,7 +161,7 @@
       "value": "MT3608",
       "package": "SOT95P280X145-6N",
       "device": "VREG-MT3608",
-      "description": "Check availability",
+      "description": "High Efficiency 1.2MHz 2A Step Up Converter",
       "populate": true,
       "type": "IC",
       "attributes": {
@@ -225,7 +225,7 @@
       "value": "CONN-06-FPC-1.0MM-52271-0679",
       "package": "MOLEX_52271-0679",
       "device": "CONN-06-FPC-1.0MM-52271-0679",
-      "description": "Check availability",
+      "description": "FFC/FPC SMT SER 1mm Pitch 6Way RightAngle SMT Female FPC Conn,ZIF Bottom Contact | Molex Incorporated 52271-0679",
       "populate": true,
       "type": "connector",
       "attributes": {

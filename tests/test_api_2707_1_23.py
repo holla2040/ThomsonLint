@@ -602,6 +602,11 @@ def test_no_erc_file_when_the_script_channel_is_latched(capsys):
     assert capsys.readouterr().err == ""
     assert exp.gather_erc(run=True) is None
     assert "--run-erc did not run" in capsys.readouterr().err
+    # The script answered, but the ERC; command was refused.
+    exp = fx.Exporter(MarkBridge(sch_tables(), {fs.MARK_ERC: {
+        "ran": False, "reason": "dialog open", "checked_after": False, "errors": []}}))
+    assert exp.gather_erc(run=True)["ran_at_capture"] is False
+    assert "--run-erc did not run (dialog open)" in capsys.readouterr().err
 
 
 def test_run_drc_exports_fresh_results():

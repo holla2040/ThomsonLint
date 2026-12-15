@@ -365,6 +365,13 @@ def test_run_review_pipeline(tmp_path, monkeypatch, capsys):
             == (REPO / "review_instructions.txt").read_bytes())
 
 
+def test_run_review_prints_problems_left_and_still_reports(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(run_review, "coverage_problems", lambda p: ["LEFT: " + p.name])
+    rc, _ = _run_pipeline(tmp_path, monkeypatch, {"structured_output": _sample_findings()})
+    assert rc == 0 and "LEFT: demo-findings.json" in capsys.readouterr().out
+    assert (tmp_path / "exports" / "demo-review.html").is_file()
+
+
 def test_reviewer_may_run_the_validator():
     # Issue #38: without these the headless reviewer can't check its findings.
     assert "Bash(python tools/validate_findings.py:*)" in run_review.ALLOWED_TOOLS
@@ -443,6 +450,7 @@ def _fake_capture(monkeypatch, tmp_path, ping_rc=0, design="Power"):
     def run(args):
         seen["verb"] = args.verb
         seen["no_board"] = args.no_board
+        seen["run_erc"], seen["run_drc"] = args.run_erc, args.run_drc
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{design}-thomson-export-sch.json").write_text("{}", encoding="utf-8")
         if not args.no_board:
@@ -472,7 +480,7 @@ def test_run_review_captures_the_fusion_design(tmp_path, monkeypatch, capsys):
         return SimpleNamespace(returncode=7)
 
     assert run_review.main([], runner=runner) == 7
-    assert seen == {"verb": "all", "no_board": False}
+    assert seen == {"verb": "all", "no_board": False, "run_erc": True, "run_drc": True}
     prompt = calls[0][2]
     assert "captured from Fusion just before this run" in prompt
     assert "exports/Power/Power-thomson-export-sch.json" in prompt
@@ -523,7 +531,7 @@ def test_run_review_scope_sch_skips_the_board_capture(tmp_path, monkeypatch):
     seen = _fake_capture(monkeypatch, tmp_path)
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
     name, sch, brd = run_review.capture_from_fusion(None, "sch")
-    assert seen == {"verb": "all", "no_board": True}
+    assert seen == {"verb": "all", "no_board": True, "run_erc": True, "run_drc": False}
     assert name == "Power" and sch.is_file() and brd is None
 
 

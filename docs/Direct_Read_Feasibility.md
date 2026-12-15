@@ -76,7 +76,7 @@ The guaranteed post-`RUN` latch disappears with the `RUN`s themselves, and
 | `components[].ref`, `.value` | `electronics.Part.name`, `.value` | verified |
 | `components[].package` | `Part.device_object_id` → `Device.package_object_id` → `Package.name` | verified |
 | `components[].device` | `Part.deviceset_object_id` → `DeviceSet.name` (+ `Device.name` variant suffix) | verified |
-| `components[].description` | `DeviceSet.headline` / `Device.headline` | verified |
+| `components[].description` | `DESCRIPTION` / `DESC_VAR` part attribute, else `Device.headline` | verified (issue #44) |
 | `components[].populate` | value-prefix and DNI/DNP-attribute heuristics, plus (2707.1.23) `electronics.Variant` rows of the active `VariantDef`; `not_populated_because` says which. Board side: `Element.populate` | heuristics + variant |
 | `components[].type` | derived (`ClassifyComponent` port) | client-side |
 | `components[].attributes` | `electronics.PartAttribute` on 2707.1.23 (`electronics.Attribute` was removed there; it is still the fallback for older builds) | verified on comet and `temp` |

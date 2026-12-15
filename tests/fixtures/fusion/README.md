@@ -13,3 +13,5 @@ When updating, record both editors of the same design, retain the page boundarie
 The export-1.1 fields from the Nov2026 merge (components' `populate`, `locked` and `not_populated_because`, signals' `airwire_count` and `fusion_total_length_mm`, and the net-class `clearance_mm`, now read from Fusion) were added to the two expected export files on 14 December 2026. Their values come from a separate live capture of temp on Fusion 2707.1.23, not from the replay. The replay produced the same values for every field.
 
 Every signal's `trace_segments` (layer, end points, width, length) were added to the expected board export on 14 December 2026. Their values come from a live capture of temp, which matched Fusion's raw wire rows net by net. The replay gives the same values.
+
+The descriptions of U2 and J1 changed on 15 December 2026, when a part's `DESCRIPTION` attribute began to win over the library headline (issue #44). Their values come from a live capture of temp.

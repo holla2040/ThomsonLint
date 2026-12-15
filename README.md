@@ -53,7 +53,7 @@ The tools run natively wherever Fusion runs — **Windows** (PowerShell) and **m
 
 ### Automated run script
 
-[run_review.py](./tools/run_review.py) runs the whole review non-interactively. It first captures the design open in Fusion (`fusion_bridge.py ping`, then `fusion_export.py all`) and reviews the folder that capture wrote; if Fusion does not answer, it stops before anything is spent:
+[run_review.py](./tools/run_review.py) runs the whole review non-interactively. It first captures the design open in Fusion (`fusion_bridge.py ping`, then `fusion_export.py all --run-erc --run-drc`) and reviews the folder that capture wrote; if Fusion does not answer, it stops before anything is spent:
    ```bash
    python tools/run_review.py
    ```
@@ -114,7 +114,7 @@ The repository is organized as follows:
 -   [tools/fusion-electronics-images.ulp](./tools/fusion-electronics-images.ulp): ULP that renders the schematic sheets and per-layer board images as high-resolution PNGs (300 DPI schematic / 1200 DPI board defaults). Run from each editor.
 -   [tools/kicad-export.py](./tools/kicad-export.py): Standalone Python script to export KiCad 9 / 10 designs for review.
 -   [tools/yt-transcript.py](./tools/yt-transcript.py): Pulls a YouTube video transcript (via yt-dlp) with creator metadata in the header, as raw material for knowledge-base additions. See [CLAUDE.md](./CLAUDE.md) "Ingesting YouTube Content" — KB additions derived from a video must credit the creator (their homepage info feeds the `**Source:**` line).
--   [tools/validate_findings.py](./tools/validate_findings.py): Coverage validator — schema-checks the findings JSON, lists every input in `exports/` not cited in any `evidence[].source`, and flags missing required fields. Mandatory gate before generating the HTML report.
+-   [tools/validate_findings.py](./tools/validate_findings.py): Coverage validator — schema-checks the findings JSON, lists every input in `exports/` not cited in any `evidence[].source`, flags missing required fields, and rejects issues about a datasheet file or claiming a fuse rating or part number is missing when the part's attributes hold it. Mandatory gate before generating the HTML report.
 -   [tools/gen_report.py](./tools/gen_report.py): Generates the self-contained HTML review report from findings JSON; embeds image evidence as inline thumbnails.
 -   [tools/fusion_bridge.py](./tools/fusion_bridge.py) / [tools/fusion_export.py](./tools/fusion_export.py): Live capture from a running Fusion session (see [Reading from Fusion Electronics](#reading-from-fusion-electronics)).
 -   [tools/run_review.py](./tools/run_review.py): Non-interactive review pipeline ([run_review.sh](./run_review.sh) is the original bash version).
@@ -483,7 +483,7 @@ Answer these in the chat and Claude will proceed with the full review.
 | `supplement`, `document.fusion_build` | sch, brd | which Fusion build wrote the export and which optional data it could provide |
 | `*-thomson-export-erc.json` | new file | Fusion's ERC results for the schematic, with `results_current` |
 
-`python tools/fusion_export.py all --run-drc --run-erc` makes Fusion run a full DRC (with the board's own rules) and the ERC before exporting; without the flags the exports carry the results Fusion already has.
+`python tools/fusion_export.py all --run-drc --run-erc` makes Fusion run a full DRC (with the board's own rules) and the ERC before exporting; without the flags the exports carry the results Fusion already has. `/design-review` and `run_review.py` always use them. Each capture prints the active and approved counts and warns about unapproved errors, without stopping.
 
 The pin map, unconnected pins and airwire end pads come from a read-only script that runs inside Fusion (`tools/fusion_scripts.py`); `--no-supplement` turns it off.
 

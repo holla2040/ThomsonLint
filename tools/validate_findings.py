@@ -17,7 +17,11 @@ Checks performed:
    should appear in source_documents (warning, not hard failure).
 4. Field completeness: issues must have severity, description, and at least
    one recommended_action; every evidence row must have a non-empty source.
-5. Ontology rule citation summary: which ontology rule_ids are cited and which
+5. Part-data rules the reviewer has broken in practice (issues #43, #44, #46):
+   no issue about a datasheet file (missing, left over, or named after another
+   part), and no issue saying a rating or part number is missing when the
+   schematic export has it in the part's attributes.
+6. Ontology rule citation summary: which ontology rule_ids are cited and which
    are not. Advisory only — many rules legitimately won't apply to any given
    design.
 
@@ -161,7 +165,7 @@ def check_input_coverage(findings, findings_dir: Path, hard_errors, warnings):
             f"{len(uncited)} design input(s) present but not cited in any evidence.source: "
             + ", ".join(p.name for p in uncited)
             + ". Either add a finding/verified_check/cross_check that cites the file, or "
-            "add an Informational entry stating why it is not in scope."
+            "add an Informational verified_checks entry stating why it is not in scope."
         )
     return cited, uncited
 
@@ -209,6 +213,165 @@ def check_field_completeness(findings, hard_errors, warnings):
             for j, ev in enumerate(entry.get("evidence", []) or []):
                 if not (ev.get("source") or "").strip():
                     hard_errors.append(f"{ctx}.evidence[{j}]: missing source.")
+
+
+# Issues whose subject is a datasheet *file*. Deliberately narrow: rejecting a
+# true finding is worse than letting a bad one through, so the words before
+# "datasheet" must read as its name (a part number, a maker, "series"), never
+# as a design part ("the capacitor required by the datasheet is missing").
+_DOC = r"(?i:datasheets?|data sheets?|pdfs?)"
+_NAME = (r"(?:(?:[A-Z0-9][\w.\-/+']*|and|series|family|manufacturer(?:'s)?|matching"
+         r"|actual|correct) ){0,5}")
+_GONE = (r"(?:missing|unavailable|not (?:present|available|found|captured|provided|supplied"
+         r"|on file|(?:included )?in (?:the )?(?:folder|exports?))"
+         r"|(?:has|have) not been (?:captured|fetched|downloaded|found|provided)"
+         r"|(?:could not|cannot|can't) be (?:fetched|downloaded|found|retrieved|obtained))")
+DATASHEET_FILE_ISSUE = [re.compile(p) for p in (
+    # "... but no CSD18504Q5A datasheet is present", "No datasheet for U3"
+    rf"\b[Nn]o {_NAME}{_DOC} (?:(?:(?:is|are|was|were) )?"
+    r"(?:present|available|found|captured|provided|supplied|on file)\b|for [A-Z][\w./\-]*(?=[.,;]| in\b|$)"
+    r"|in (?:the )?exports?\b)",
+    # "Datasheet for Q3 could not be downloaded", at the start of a clause
+    rf"(?:^|[.;:\u2013\u2014] )(?:The )?{_NAME}{_DOC}(?: for [A-Z][\w.\-/]*)? "
+    rf"(?:(?:is|are|was|were) )?{_GONE}\b",
+    rf"(?:^|[.;:\u2013\u2014] )[Mm]issing {_NAME}{_DOC}(?= for [A-Z]| in (?:the )?exports?\b|[.,;:]|$)",
+    rf"\b{_DOC} file ?names?\b",
+    rf"\b(?:lacks a|without its) {_DOC}(?=[.,;:]|$)",
+    r"\bPDFs(?: in \S+)? (?:do not|don't) (?:correspond|belong)\b",
+    r"\b(?i:leftover|left-over|orphaned) (?:(?i:datasheet) )?(?:PDFs?|(?i:datasheets))\b",
+)]
+# The datasheet must be the object: not "Rename net N$12 to match the datasheet".
+DATASHEET_FILE_ACTION = re.compile(
+    r"^(?:\d+[.)] )?(?:[Pp]lease )?(?i:download|fetch|obtain|rename|add|save|provide)(?: or \w+)? "
+    rf"(?:(?:the|a|an) )?{_NAME}(?i:datasheets?)(?= (?:and|for|from|in|as|so|to)\b|[.,;:]|$)")
+
+# Attribute values that mean "nothing here".
+PLACEHOLDERS = {"", "none", "null", "n/a", "na", "tbd", "tbc", "?", "-", "unknown"}
+
+_STATED = (r"(?:annotated|captured|specified|given|stated|documented|shown|listed"
+           r"|named|identified|recorded|provided)")
+# subject -> (words the claim is about, attribute names that answer it). Only
+# the two claims reviews got wrong; a part's VOLTAGE or CURRENT attribute often
+# doesn't answer the claim (surge current, gate voltage, at temperature).
+# A part number must be the part's own: "the fuse element part number", "its
+# part number" may be another part's.
+ANNOTATION_SUBJECTS = {
+    "fuse rating": (r"fuse (?:element |link )?(?:rating|value)",
+                    r"FUSE(?:_RATING|_VALUE|_CURRENT)?"),
+    "part number": (r"(?:(?<=^)|(?<=\bno )|(?<=\bchosen )|(?:\b[A-Z]{1,3}\d+ ))"
+                    r"(?:manufacturer )?(?:part number|MPN)",
+                    r"MPN|MANUFACTURER_PART(?:_NUMBER)?|MFR_PART(?:_NUMBER)?"
+                    r"|MFG_PART(?:_NUMBER)?|PARTNO|PART_NUMBER"),
+}
+# A sentence about one of these is not about the part's own annotation.
+_OTHER_TOPIC = re.compile(
+    r"\b(?:margin|analysis|budget|stack-?up|derating|silk\w*|pcb|board|mating|label\w*"
+    r"|external|off-board|load|motor|fan|battery|cable|harness|supply|heatsink)\b", re.I)
+# The claim must end there, or go on to say where it was looked for: "not
+# specified at 60 C" asks for something the attribute may not say.
+_CLAIM_END = r"(?=\s*(?:[.,;:()\u2013\u2014]|$)|\s(?:in|on|as|anywhere)\b)"
+
+
+def load_components(findings_dir: Path) -> dict[str, dict]:
+    """ref -> component, from the schematic export(s) beside the findings."""
+    comps = {}
+    for path in sorted(findings_dir.glob("*-thomson-export-sch.json")):
+        raw = path.read_bytes()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")    # written by the ULP
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            continue
+        rows = doc.get("components") if isinstance(doc, dict) else None
+        for c in rows if isinstance(rows, list) else []:
+            if isinstance(c, dict) and isinstance(c.get("ref"), str) and c["ref"]:
+                comps[c["ref"]] = c
+    return comps
+
+
+def _claims_absent(sentence: str, words: str) -> bool:
+    """Whether the sentence says the subject itself is not stated."""
+    if _OTHER_TOPIC.search(sentence):
+        return False
+    pats = (rf"\bno {words} (?:(?:is|are) )?{_STATED}{_CLAIM_END}",
+            rf"\bhas no {words}{_CLAIM_END}",
+            rf"{words} (?:(?:is|are) )?(?:not|never) (?:\w+ )?{_STATED}{_CLAIM_END}",
+            rf"{words} (?:(?:is|are) )?(?:missing|unspecified|undocumented){_CLAIM_END}")
+    return any(re.search(p, sentence, re.I) for p in pats)
+
+
+def _quotes(text: str, value: str) -> bool:
+    """Whether ``text`` gives an attribute's value, or a figure from it
+    ("15 A" for "15A/32V/FAST")."""
+    def squash(s):
+        return re.sub(r"(?<=\d)\s+(?=[a-zA-Z\u00b5\u03a9%])", "", s).lower()
+    parts = [value] + [p for p in re.split(r"[/,;\s]+", value) if re.search(r"\d", p)]
+    return any(re.search(r"(?<![\w.])" + re.escape(squash(p)) + r"(?!\w)", squash(text))
+               for p in parts if len(p) > 1)
+
+
+def check_part_data_rules(findings, findings_dir: Path, hard_errors):
+    """Reject issues that break the reviewer's "Part Data" rules (issues #43,
+    #44, #46); the written rules alone did not stop them. Expects findings
+    that passed the schema."""
+    comps = load_components(findings_dir)
+
+    def named(text):
+        return [r for r in comps if re.search(r"\w", r) and re.search(rf"(?<!\w){re.escape(r)}(?!\w)", text)]
+
+    for i, issue in enumerate(findings.get("issues") or []):
+        ctx = f"issues[{i}] ({issue.get('rule_id', '?')})"
+        summary = " ".join((issue.get("summary") or "").split())
+        if any(p.search(summary) for p in DATASHEET_FILE_ISSUE):
+            hard_errors.append(
+                f"{ctx}: is about a datasheet file, not the design: \"{summary}\". Fetch the "
+                "datasheet and do the check. If it can't be fetched, list it in the "
+                "verified_checks entry 'Datasheets not available' instead; list leftover PDFs "
+                "in 'Datasheets for parts not in this design' (Part Data rules 2 and 6). If "
+                "the issue is a real design problem, keep it and say what is wrong in the "
+                "design.")
+        for action in issue.get("recommended_actions") or []:
+            if DATASHEET_FILE_ACTION.search(action):
+                hard_errors.append(
+                    f"{ctx}: asks the designer to handle a datasheet file: \"{action}\". "
+                    "Fetch it yourself and remove this action (Part Data rule 6).")
+
+        claim = summary + "\n" + (issue.get("description") or "")
+        quoted = claim + "\n" + "\n".join(
+            str(v) for ev in issue.get("evidence") or [] for k, v in ev.items() if k != "source")
+        about = issue.get("component_id") or named(summary)
+        reported = set()
+        for sentence in re.split(r"(?<=[.!?;])\s+|\n+", claim):
+            for subject, (words, attr_names) in ANNOTATION_SUBJECTS.items():
+                if subject in reported or not _claims_absent(sentence, words):
+                    continue
+                refs = named(sentence) or about
+                if subject == "fuse rating":
+                    refs = [r for r in refs if re.match(r"F\d", r)]
+                held = []
+                for ref in refs:
+                    attrs = (comps.get(ref) or {}).get("attributes")
+                    for k, v in attrs.items() if isinstance(attrs, dict) else ():
+                        value = str(v or "").strip()
+                        if subject == "fuse rating" and not re.search(r"\d", value):
+                            continue
+                        if value.lower() not in PLACEHOLDERS and re.fullmatch(
+                                attr_names, re.sub(r"[\s-]+", "_", k.strip()), re.I):
+                            held.append((ref, k, value))
+                            break
+                # Every part the sentence names must have it: in "C5 and C6:
+                # rating not specified" the claim may be about C6 only.
+                if not refs or len(held) < len(refs) or any(_quotes(quoted, v) for _, _, v in held):
+                    continue
+                reported.add(subject)
+                hard_errors.append(
+                    f"{ctx}: says the {subject} is missing, but the schematic export's "
+                    "attributes have it: " + ", ".join(f"{r} {k}={v}" for r, k, v in held)
+                    + ". Use that value and redo the check, or remove the issue "
+                    "(Part Data rules 1 and 3).")
 
 
 def collect_cited_rule_ids(findings):
@@ -263,9 +426,12 @@ def main(argv=None):
     warnings = []
 
     schema_validate(findings, hard_errors)
+    schema_ok = not hard_errors
     cited_inputs, uncited_inputs = check_input_coverage(findings, findings_dir, hard_errors, warnings)
     check_source_documents_consistency(findings, warnings)
     check_field_completeness(findings, hard_errors, warnings)
+    if schema_ok:
+        check_part_data_rules(findings, findings_dir, hard_errors)
 
     print(f"\n=== ThomsonLint findings coverage report — {findings_path.name} ===\n")
 

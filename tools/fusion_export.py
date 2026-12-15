@@ -67,9 +67,10 @@ VERSION = "1.1"
 
 # ---------------------------------------------------------------------------
 # Classification helpers — faithful ports of the ULP logic (bug-compatible
-# where the ULP has quirks, e.g. "15V0-SERIES" guessing "5V", refs starting
-# 'T' classifying as transformer before the TP test-point check). Parity
-# with the committed exports matters more than fixing heuristics here.
+# where the ULP has quirks, e.g. "15V0-SERIES" guessing "5V"). Parity with
+# the committed exports matters more than fixing heuristics here. Exception:
+# the ULP types TP refs as transformers; a review reported that to the
+# designer as a library bug (issue #46), so they are test points here.
 # ---------------------------------------------------------------------------
 
 _POWER_TOKENS = (
@@ -192,6 +193,8 @@ def guess_diff_interface(name: str) -> str:
 def classify_component(ref: str, desc: str) -> str:
     if not ref:
         return "unknown"
+    if ref[:2] == "TP":
+        return "test_point"
     first = ref[0]
     if first == "U":
         return "IC"
@@ -224,13 +227,68 @@ def classify_component(ref: str, desc: str) -> str:
         return "relay"
     if ref[:2] == "FB":
         return "ferrite_bead"
-    if ref[:2] == "TP":
-        return "test_point"
     if ref[:2] == "SW":
         return "switch"
     if ref[:2] == "BT":
         return "battery"
     return "other"
+
+
+def component_description(attributes: dict, headline: str) -> str:
+    """The description of the placed part (issue #44).
+
+    ``headline`` is written once for the whole device set, so it can describe
+    another variant. A ``DESCRIPTION`` attribute (or ``DESC_VAR``, its name in
+    some public libraries) belongs to the placed variant and wins.
+    """
+    for name in ("DESCRIPTION", "DESC_VAR"):
+        text = str(attributes.get(name) or "").strip()
+        if text and text.lower() not in ("none", "null", "n/a", "tbd", "-"):
+            return text
+    return headline
+
+
+def component_type(ref: str, description: str, headline: str) -> str:
+    """``classify_component`` from the placed part's description, or from the
+    library headline if that says only "diode": a DESCRIPTION attribute may
+    leave out the word TVS or LED."""
+    kind = classify_component(ref, description)
+    return classify_component(ref, headline) if kind == "diode" else kind
+
+
+def check_summary(kind: str, doc: dict) -> tuple[str, str | None]:
+    """One line with the ERC / DRC counts, and a warning if any error is
+    neither fixed nor approved (issue #37). A warning, never a stop: Fusion
+    can leave every pour unfilled after a move, and each pad it fed then
+    counts as an airwire."""
+    active = doc["active_count"]
+    approved = sum(e["state"] == "approved" for e in doc["errors"])
+    open_air = sum(e["state"] == "active" and e["type"] == "airwire"
+                   for e in doc["errors"])
+    if doc["ran_at_capture"]:
+        when = "run by this capture"
+    elif doc["results_current"]:
+        when = "last run in Fusion, still current"
+    else:
+        when = "last run in Fusion, may be out of date"
+    airwires = f" ({open_air} airwires)" if open_air else ""
+    line = f"{kind}: {active} active{airwires}, {approved} approved; {when}"
+    if not active:
+        return line, None
+    warning = (f"WARNING: {kind} has {active} unapproved error(s){airwires}; fix or "
+               "approve them in Fusion. Continuing.")
+    unfilled = (doc.get("drc_run") or {}).get("pours_unfilled")
+    if open_air and unfilled:
+        warning += (f" {unfilled} pour(s) are not filled, so airwires on their nets may "
+                    "only need a re-pour (RATSNEST).")
+    return line, warning
+
+
+def report_checks(kind: str, doc: dict) -> None:
+    line, warning = check_summary(kind, doc)
+    print(line, flush=True)     # keep it above its warning when piped
+    if warning:
+        print(warning, file=sys.stderr)
 
 
 def is_copper_layer(num: int, name: str = "") -> bool:
@@ -1105,15 +1163,15 @@ class Exporter:
             if p["object_id"] in unpopulated_in_variant:
                 why.append(f"variant {active_def['name']}")
             skip = bool(why)
-            headline = dev.get("headline", "")
+            description = component_description(p_attrs, dev.get("headline", ""))
             components.append({
                 "ref": p["name"],
                 "value": value,
                 "package": pkg.get("name", ""),
                 "device": ds.get("name", "") + dev.get("name", ""),
-                "description": headline,
+                "description": description,
                 "populate": not skip,
-                "type": classify_component(p["name"], headline),
+                "type": component_type(p["name"], description, dev.get("headline", "")),
                 "attributes": p_attrs,
             })
             if why:
@@ -1730,6 +1788,9 @@ class Exporter:
                 print(f"warning: --run-erc did not run "
                       f"({res.get('reason', 'unknown')})", file=sys.stderr)
             return None
+        if run and not res.get("ran"):
+            print(f"warning: --run-erc did not run ({res.get('reason', 'unknown')}); "
+                  "exporting Fusion's existing ERC results", file=sys.stderr)
         if res.get("modified_by_erc"):
             print("warning: running ERC marked these documents modified: "
                   + ", ".join(res["modified_by_erc"]), file=sys.stderr)
@@ -1981,8 +2042,11 @@ def cmd_sch(exp: Exporter, args) -> None:
     doc["project"]["document"] = info
     name = _design_name(exp, board_side=False)
     _record(args, out / f"{name}-thomson-export-sch.json", doc, info)
+    if getattr(args, "run_erc", False) and not exp.use_supplement:
+        print("warning: --run-erc does nothing with --no-supplement", file=sys.stderr)
     if erc is not None:
         _write_json(erc, out / f"{name}-thomson-export-erc.json")
+        report_checks("ERC", erc)
 
 
 COPPER_FILE = "copper.json"
@@ -2121,6 +2185,7 @@ def cmd_brd(exp: Exporter, args) -> None:
     _write_json(stack, out / f"{name}-thomson-export-stack.json")
     if drc is not None:
         _write_json(drc, out / f"{name}-thomson-export-drc.json")
+        report_checks("DRC", drc)
 
 
 def _image_prefix(exp: Exporter, args, board_side: bool) -> str:
