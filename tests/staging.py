@@ -14,6 +14,7 @@ PIPELINE_FILES = (
     "tests/findings_schema.json", "tests/sample_findings.json",
     "tools/gen_report.py", "tools/run_history.py", "tools/gen_context.py",
     "tools/run_review.py", "tools/validate_findings.py", "tools/shared_files.py",
+    "tools/review_proof.py",
     "gen_context.sh",
     "docs/REVIEWER_INSTRUCTIONS.md", "docs/AI_Hardware_Design_Review_KnowledgeBase.md",
 )

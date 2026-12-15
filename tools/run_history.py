@@ -1,8 +1,8 @@
 """Run history for an export folder (issue #24).
 
 ``exports/<design>/`` always holds the latest run. ``history/<stamp>/`` holds a
-copy of every run: exports, images, previews, the findings file and the HTML
-report, usable without touching any other run's files. Datasheet PDFs are not
+copy of every run: exports, images, previews, the findings file, the HTML
+report and the review proof (except in a flat folder of several designs), usable without touching any other run's files. Datasheet PDFs are not
 copied: the one copy, in ``exports/_shared/datasheets/`` or the export folder,
 serves every run, nothing here deletes it, and the copied findings keep
 pointing at it. The capture (``fusion_export.py``) takes the
@@ -32,6 +32,8 @@ GENERATED_PATTERNS = {
     "review": ("*-findings.json", "*-review.html"),
 }
 ALL_KINDS = tuple(GENERATED_PATTERNS)
+# Written with the report by review_proof.py. The name never holds the design's.
+PROOF_NAME = "thomsonlint-proof.json"
 
 # Format of every export's ``export_date`` (fusion_export's Exporter._now()).
 EXPORT_DATE_FMT = "%m/%d/%Y %I:%M %p"
@@ -140,9 +142,15 @@ def generated_files(out: Path, key: str, kinds=ALL_KINDS) -> list[Path]:
     owner = designs_of({p.name for p in files + preview})
     mine = match_design(set(owner.values()), key, loose=False)
     patterns = [pat for kind in kinds for pat in GENERATED_PATTERNS[kind]]
+    # The proof doesn't say whose it is: not taken where several designs share
+    # a folder (a schematic and a board with different names are one design).
+    shared = any(sum(p.name.endswith(f"-thomson-export-{k}.json") for p in files) > 1
+                 for k in ("sch", "brd"))
+    proof = [p for p in files if p.name == PROOF_NAME and "review" in kinds
+             and mine and not shared]
     return sorted({p for p in files if owner.get(p.name) in mine
                    and any(p.match(pat) for pat in patterns)}
-                  | {p for p in preview if owner.get(p.name) in mine})
+                  | {p for p in preview if owner.get(p.name) in mine} | set(proof))
 
 
 def run_stamp(files: list[Path]) -> str:

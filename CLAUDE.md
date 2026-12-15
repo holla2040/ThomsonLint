@@ -50,6 +50,8 @@ python tools/gen_report.py exports/<design>/<project_name>-findings.json [--outp
 ```
 Takes a findings JSON file (see `tests/findings_schema.json` for the schema; `tests/sample_findings.json` for a worked example) and generates a self-contained HTML report beside it (`exports/<design>/<project_name>-review.html`; `--output` overrides). The header shows the design version from the capture's export JSONs plus an export-file fingerprint. The report renders three sections: `issues` (interactive Open/Accept/Ignore triage with localStorage persistence: key `thomsonlint-review-<project>` for the live report, `…@<history stamp>` for a history copy, seeded once from the live key when the export fingerprints match — issue #32; **Export File** saves the page as generated with the statuses written into its first script line, `const EMBEDDED = …;`, and such a copy uses its own `…!exported-<time>` key — issue #31), `verified_checks` (read-only — analyses confirmed OK), and `cross_checks` (read-only — design-wide multi-rule analyses).
 
+It then writes the **review proof**, `exports/<design>/thomsonlint-proof.json` (`tools/review_proof.py`, schema `tests/review_proof_schema.json`), which contributors attach to pull requests. Both review paths end in `gen_report.py`, so neither misses it; `run_review.py` passes Claude's envelope and exit code (`--run-output`, `--run-exit`) for the models and whether the run completed. **It must never hold anything from the design**: each value is a fixed word, a yes/no or matched against a pattern in full, never copied, and the file name is fixed. Don't add free text, names, counts, error messages, branch names or ERC / DRC results; a new field needs the schema and the planted-string test in `tests/test_review_proof.py`. It re-runs the validator itself and records `failed` or `not_run` as such. What is and isn't written when: `CONTRIBUTING.md` "The review proof".
+
 ## Reviewer Paths
 
 Claude Code is the tested reviewer driver. A second path exists for single-file-upload web AIs but has not been validated. Both paths consume one source of truth: `docs/REVIEWER_INSTRUCTIONS.md`.
@@ -214,6 +216,7 @@ Top-level fields: `project_name`, `review_date`, `review_scope` (`full` / `schem
 - `tests/ontology_schema.json` - Schema for validating ontology.json
 - `tests/examples_schema.json` - Schema for validating examples.json
 - `tests/findings_schema.json` - Schema for validating findings JSON files
+- `tests/review_proof_schema.json` - Every field of the review proof (`thomsonlint-proof.json`)
 - `tests/sample_findings.json` - Worked example showing all three sections plus evidence rows
 
 ## Hardware Domain Coverage

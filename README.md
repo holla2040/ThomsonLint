@@ -107,6 +107,7 @@ The repository is organized as follows:
 -   [tests/ontology_schema.json](./tests/ontology_schema.json): A JSON schema for validating [ontology.json](./ontology/ontology.json).
 -   [tests/examples_schema.json](./tests/examples_schema.json): A JSON schema for validating [examples.json](./examples/examples.json).
 -   [tests/findings_schema.json](./tests/findings_schema.json): A JSON schema for validating findings JSON files produced by a review.
+-   [tests/review_proof_schema.json](./tests/review_proof_schema.json): Every field the review proof may hold.
 -   [tests/sample_findings.json](./tests/sample_findings.json): A worked example demonstrating issues, verified_checks, cross_checks, and image / stackup evidence rows.
 -   [tools/fusion-electronics-all.ulp](./tools/fusion-electronics-all.ulp): Wrapper ULP — recommended entry point. Chains the three exporters below in the right order based on the current editor, so the user runs only one command per editor.
 -   [tools/fusion-electronics-export.ulp](./tools/fusion-electronics-export.ulp): ULP that exports schematic and board connectivity/placement to JSON. Run from each editor.
@@ -116,6 +117,7 @@ The repository is organized as follows:
 -   [tools/yt-transcript.py](./tools/yt-transcript.py): Pulls a YouTube video transcript (via yt-dlp) with creator metadata in the header, as raw material for knowledge-base additions. See [CLAUDE.md](./CLAUDE.md) "Ingesting YouTube Content" — KB additions derived from a video must credit the creator (their homepage info feeds the `**Source:**` line).
 -   [tools/validate_findings.py](./tools/validate_findings.py): Coverage validator — schema-checks the findings JSON, lists every input in the design's folder, and every shared datasheet for a part it places, not cited in any `evidence[].source`, flags missing required fields, and rejects issues about a datasheet file or claiming a fuse rating or part number is missing when the part's attributes hold it. Mandatory gate before generating the HTML report.
 -   [tools/gen_report.py](./tools/gen_report.py): Generates the self-contained HTML review report from findings JSON; embeds image evidence as inline thumbnails.
+-   [tools/review_proof.py](./tools/review_proof.py): Writes the review proof for pull requests (run by `gen_report.py`); on its own, prints the hash of an export folder.
 -   [tools/fusion_bridge.py](./tools/fusion_bridge.py) / [tools/fusion_export.py](./tools/fusion_export.py): Live capture from a running Fusion session (see [Reading from Fusion Electronics](#reading-from-fusion-electronics)).
 -   [tools/run_review.py](./tools/run_review.py): Non-interactive review pipeline.
 -   [validate_json.py](./validate_json.py): A Python script for validating the JSON files against their schemas; exits non-zero if any file fails.
@@ -139,7 +141,7 @@ Framework knowledge (loaded by the AI per Step 1 of [REVIEWER_INSTRUCTIONS.md](.
 -   [examples/examples.json](./examples/examples.json) — worked examples mapped to rules
 -   [docs/AI_Hardware_Design_Review_KnowledgeBase.md](./docs/AI_Hardware_Design_Review_KnowledgeBase.md) — explanations and appendices
 
-Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`) and `tools/kicad-export.py` create it, named after the design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`), so reviews of different designs never mix and nothing needs deleting between them. The export folder always holds the **latest run**. `exports/<design>/history/<timestamp>/` holds a **copy of each run** — exports, images, previews, findings and report: its report shows that run's images and version, never another run's. Datasheet PDFs are not copied into it. The capture copies its files there when it finishes and `tools/gen_report.py` adds the findings and report; a new capture also re-checks that the previous run is copied before replacing its files (datasheets you added stay put). `<timestamp>` is when the run was captured: the latest `export_date` in its export JSONs (`YYYYMMDD-HHMM00`). Every export JSON and the findings file carry that `export_date` key in the same format (the DRC export's older `generated` and the findings' `review_date` remain for existing readers). Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
+Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`) and `tools/kicad-export.py` create it, named after the design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`), so reviews of different designs never mix and nothing needs deleting between them. The export folder always holds the **latest run**. `exports/<design>/history/<timestamp>/` holds a **copy of each run** — exports, images, previews, findings, report and review proof: its report shows that run's images and version, never another run's. Datasheet PDFs are not copied into it. The capture copies its files there when it finishes and `tools/gen_report.py` adds the findings, report and review proof; a new capture also re-checks that the previous run is copied before replacing its files (datasheets you added stay put). `<timestamp>` is when the run was captured: the latest `export_date` in its export JSONs (`YYYYMMDD-HHMM00`). Every export JSON and the findings file carry that `export_date` key in the same format (the DRC export's older `generated` and the findings' `review_date` remain for existing readers). Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
 
 **Files shared by all designs** live in `exports/_shared/`:
 
@@ -183,6 +185,8 @@ A complete review writes to the export folder `exports/<design>/`:
     ```
 
     The report is written beside the findings file. Its header shows which saved version of the design was reviewed (version, save time, who saved it, and whether there were unsaved changes) plus a fingerprint of the export files. Triage status is persisted in browser localStorage. Each copy under `history/` keeps its own statuses, so opening an old run never changes the latest one; the copy of the run the latest report shows starts from that report's statuses. To share your triage, **Export File** saves a copy of the report with its statuses built in (`<project>-review-shared-<date>.html`); whoever opens it sees your statuses, and their changes stay in their own browser. Images are linked, not embedded, so send the export folder's PNGs along if they matter.
+
+-   `thomsonlint-proof.json` — written along with the report: a short record that the review was run, without anything from the design, to attach to a pull request (see [CONTRIBUTING.md](./CONTRIBUTING.md#the-review-proof))
 
 The findings JSON and HTML report sit alongside the schematic/board exports so the review trail stays with the design.
 
@@ -241,6 +245,7 @@ python validate_json.py
     python tools/gen_context.py -o review_instructions.txt
     ```
     (Use `-o` rather than `>` in Windows PowerShell 5.1, whose redirection re-encodes the file as UTF-16. `./gen_context.sh > review_instructions.txt` is equivalent in bash.)
+6.  **Open a pull request with the review proof:** run a review with your branch on a real Fusion design and attach the `exports/<design>/thomsonlint-proof.json` it writes, never the exports, findings or report. See [CONTRIBUTING.md](./CONTRIBUTING.md#the-review-proof).
 
 ---
 

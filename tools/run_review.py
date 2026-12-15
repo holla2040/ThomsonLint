@@ -47,7 +47,9 @@ What it does, in order:
    before (a --no-capture run; a capture has moved them to history/) are put
    back, also after Ctrl-C.
 5. Runs tools/validate_findings.py and prints what the reviewer left unfixed,
-   without discarding the review; then tools/gen_report.py
+   without discarding the review; then tools/gen_report.py, which also writes
+   thomsonlint-proof.json (tools/review_proof.py), a record of the run without
+   design data, for pull requests
 
 Example with overrides (PowerShell):
     $env:THOMSONLINT_MODEL = "sonnet"; $env:THOMSONLINT_BUDGET = "15"
@@ -709,7 +711,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     # -- 5. Generate HTML report -------------------------------------------
     print("[6/6] Generating HTML report...", flush=True)
     _run_step([sys.executable, "tools/gen_report.py", _rel(findings),
-               "--output", _rel(folder) + "/"])
+               "--output", _rel(folder) + "/",
+               "--run-output", _rel(envelope_path), "--run-exit", str(rc)])
 
     # gen_report names the file after the findings' project_name, made safe.
     import gen_report

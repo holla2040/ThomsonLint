@@ -34,7 +34,7 @@ The AI will analyze the data against ThomsonLint's ontology rules and produce a 
 python tools/gen_report.py exports/MyProject-findings.json --output exports/
 ```
 
-Opens an interactive HTML report at `exports/MyProject-review.html` with triage capability (Open/Accept/Ignore per finding).
+Opens an interactive HTML report at `exports/MyProject-review.html` with triage capability (Open/Accept/Ignore per finding). It also writes `exports/thomsonlint-proof.json`, the [review proof](../CONTRIBUTING.md#the-review-proof) for pull requests.
 
 ## What Gets Exported
 
