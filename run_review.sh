@@ -7,7 +7,7 @@
 #   ./run_review.sh MySpecialProject   # explicit project name
 #
 # Environment:
-#   THOMSONLINT_MODEL   Claude model to use (default: claude-opus-4-7)
+#   THOMSONLINT_MODEL   Claude model to use (default: opus, the current Opus)
 #   THOMSONLINT_BUDGET  Max spend in USD per run (default: 3 [dollars])
 #
 # Requirements: claude (Claude Code CLI), python3, jq
@@ -31,7 +31,7 @@
 #  ┌────────────────────┬─────────────────┬────────────────────────────────────────┐
 #  │      Variable      │     Default     │                Purpose                 │
 #  ├────────────────────┼─────────────────┼────────────────────────────────────────┤
-#  │ THOMSONLINT_MODEL  │ claude-opus-4-7 │ Swap to sonnet for faster/cheaper runs │
+#  │ THOMSONLINT_MODEL  │ opus            │ Swap to sonnet for faster/cheaper runs │
 #  ├────────────────────┼─────────────────┼────────────────────────────────────────┤
 #  │ THOMSONLINT_BUDGET │ 3               │ Hard USD cap; run aborts if exceeded   │
 #  └────────────────────┴─────────────────┴────────────────────────────────────────┘
@@ -44,7 +44,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
-MODEL="${THOMSONLINT_MODEL:-claude-opus-4-7}"
+MODEL="${THOMSONLINT_MODEL:-opus}"
 MAX_BUDGET="${THOMSONLINT_BUDGET:-3}"
 
 # ── 1a. Detect project from exports/ ────────────────────────────────────────
