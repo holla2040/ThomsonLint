@@ -58,7 +58,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fusion_bridge import (DEFAULT_SHARE, MAX_PAGES, BridgeError, FusionBridge,
                            to_fusion_path, truncated_read)
-from run_history import _repo_rel, clear_generated, lookalikes, now_export_date, snapshot_run
+from run_history import (_repo_rel, clear_generated, keep_unclear, lookalikes, now_export_date,
+                         snapshot_run)
 from run_history import safe_name as sanitize
 import fusion_scripts
 from shared_files import PLACEHOLDERS, SHARED, shared_dir
@@ -1997,8 +1998,13 @@ def _out_dir(exp: Exporter, args, board_side: bool) -> Path:
         if others:
             print(f"warning: {_repo_rel(out) or out} also holds exports of "
                   f"{', '.join(sorted(others))}, which has the same folder name as this "
-                  "design. They are left as they are; move them to a folder of their own.",
-                  file=sys.stderr)
+                  "design (or is its name from before it was renamed). They are left as "
+                  "they are; move them to a folder of their own.", file=sys.stderr)
+            unclear = keep_unclear(out, key, writes)
+            if unclear:
+                print("note: the findings and report in the folder may be either design's: "
+                      f"copied to {_repo_rel(unclear) or unclear}, not cleared. If they are the other's, move "
+                      "them along with its exports.", file=sys.stderr)
         kept = snapshot_run(out, key, require_exports=False, writes=writes)
         cleared = clear_generated(out, key, args.archive_kinds, writes)
         if kept and cleared:

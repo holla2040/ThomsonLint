@@ -325,7 +325,7 @@ def test_a_flat_folder_capture_leaves_the_other_design_alone(tmp_path, monkeypat
     assert ("also holds exports of " + other in capsys.readouterr().err) == (not name.startswith("temp"))
 
 
-def test_a_flat_folder_report_copies_nothing_it_cannot_place(tmp_path, monkeypatch, capsys):
+def test_a_flat_folder_report_copies_no_exports_it_cannot_place(tmp_path, monkeypatch, capsys):
     """"Motor__Left_2_" may be either of these; "Motor_(Left_2)" is one of them."""
     for base in (BRACKETS, "Motor_[Left_2]"):
         for file in exports_of(f"{base}_sch", f"{base}_brd"):
@@ -336,12 +336,13 @@ def test_a_flat_folder_report_copies_nothing_it_cannot_place(tmp_path, monkeypat
     assert run_history.clear_generated(tmp_path, TWIN, run_history.ALL_KINDS) == []
     assert contents(tmp_path) == before
     write_report(monkeypatch, tmp_path / f"{TWIN}-findings.json")
-    assert not (tmp_path / "history").exists()
-    assert "Run not copied" in capsys.readouterr().err
+    review, = (tmp_path / "history").iterdir()
+    assert {p.name for p in review.iterdir()} == {f"{TWIN}-findings.json", f"{TWIN}-review.html"}
+    assert "only the findings and report were copied" in capsys.readouterr().err
     assert gen_report.collect_design_info(str(tmp_path / f"{TWIN}-findings.json"), TWIN)["files"] == []
 
     write_report(monkeypatch, tmp_path / f"{BRACKETS}-findings.json")
-    kept, = (tmp_path / "history").iterdir()
+    kept, = [d for d in (tmp_path / "history").iterdir() if d != review]
     assert {p.name for p in kept.iterdir()} == exports_of(f"{BRACKETS}_sch", f"{BRACKETS}_brd") | {
         f"{BRACKETS}-findings.json", f"{BRACKETS}-review.html"}
 
@@ -360,6 +361,50 @@ def test_a_twin_in_the_designs_own_folder_is_not_cleared(tmp_path, monkeypatch, 
     now = contents(out)
     assert {f: now.get(f) for f in before} == before
     assert "also holds exports of " + BRACKETS in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("old, new, folder", [
+    ("Bd rev1.2", "Bd rev1.3", "Bd_rev1"), ("Motor (L)", "Motor [L]", "Motor__L_"),
+    ("Motor__L_", "Motor (L)", "Motor__L_"), ("Motor (L)", "Motor__L_", "Motor__L_")])
+def test_no_review_is_lost_when_a_rename_keeps_the_folder(tmp_path, monkeypatch, old, new, folder):
+    root = tmp_path / "exports"
+    out = root / folder
+    out.mkdir(parents=True)
+    findings, report = out / f"{folder}-findings.json", out / f"{folder}-review.html"
+    names = {n: exports_of(*(f"{n.replace(' ', '_')}_{side}" for side in ("sch", "brd")))
+             for n in (old, new)}
+
+    def review(text):
+        doc = json.loads(findings_for(folder))
+        doc["issues"][0]["description"] = text
+        findings.write_text(json.dumps(doc), encoding="utf-8")
+
+    for file in names[old]:
+        (out / file).write_bytes(OLD)
+    review("review 0")                  # before there was a history
+    report.write_text("review 0", encoding="utf-8")
+    open_design(monkeypatch, f"{new} sch", f"{new} brd")
+    for n in (1, 2):
+        before = findings.read_bytes()
+        assert capture(root) == out
+        assert findings.read_bytes() == before and report.is_file()      # not cleared
+        assert all((out / file).read_bytes() == OLD for file in names[old])
+        review(f"review {n}")
+        write_report(monkeypatch, findings)
+
+    copies = {}
+    for d in (out / "history").iterdir():
+        files = {p.name for p in d.iterdir()}
+        if findings.name in files:
+            text = (d / findings.name).read_text(encoding="utf-8")
+            copies[json.loads(text)["issues"][0]["description"]] = d
+            # Findings and report only: no exports to pass off as theirs.
+            assert files == {findings.name, report.name} and "-review" in d.name
+            assert '"documents": []' in (d / report.name).read_text(encoding="utf-8")
+        else:
+            assert files == names[new]
+    assert set(copies) == {"review 0", "review 1", "review 2"}
+    assert len([d for d in (out / "history").iterdir() if "-review" in d.name]) == 3
 
 
 @pytest.mark.parametrize("sch, brd, folder", [

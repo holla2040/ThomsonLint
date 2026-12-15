@@ -846,8 +846,10 @@ def main():
         if kept:
             print(f"Run copied to: {_shown(kept)}")
         elif others := run_history.lookalikes(folder, key):
-            print(f"Run not copied to history/: can't tell which exports are {key}'s "
-                  f"({', '.join(sorted(others))})", file=sys.stderr)
+            review = run_history.keep_unclear(folder, key)
+            print(f"Can't tell which exports are {key}'s ({', '.join(sorted(others))}); "
+                  + (f"only the findings and report were copied, to: {_shown(review)}"
+                     if review else "nothing was copied to history/"), file=sys.stderr)
 
 
 if __name__ == "__main__":

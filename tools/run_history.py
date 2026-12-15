@@ -9,6 +9,9 @@ pointing at it. The capture (``fusion_export.py``) takes the
 copy at its start (to keep the previous run) and its end; ``gen_report.py``
 takes it again once the report is written, so the run's copy is complete.
 
+Findings whose design can't be told (two designs in one folder) get a copy
+of their own, ``history/<stamp>-review/``, without exports (``keep_unclear``).
+
 ``<stamp>`` is the run's capture time: the latest ``export_date`` in its
 export JSONs (minute resolution, local time), or the newest file time when
 no export JSON can be read.
@@ -138,9 +141,10 @@ def _folder_names(design: str) -> set[str]:
 
 
 def _claims(out: Path, names: set[str], key: str,
-            writes: str | None) -> tuple[dict[str, str], set[str], set[str]]:
+            writes: str | None) -> tuple[dict[str, str], set[str], set[str], set[str]]:
     """Whose files are in ``out``: (file name -> design, the designs that are
-    this one, the captured designs that only look like it).
+    this one, the captured designs that only look like it, the findings and
+    reports that may be either's; those have no design in the first).
 
     File names keep characters that a folder name turns into "_": the run of
     "Motor (Left/2)" is ``Motor_(Left_2)_sch-thomson-export-sch.json`` and,
@@ -148,6 +152,9 @@ def _claims(out: Path, names: set[str], key: str,
     But in a flat folder another design may really be called "Motor__Left_2_".
     So when several captured designs have the same folder name, only the one
     with exactly this design's name is claimed, and none if that can't be told.
+    Findings and reports in the design's own folder are named after the folder,
+    so beside two such designs (or one that was renamed) even an exact match
+    doesn't say whose they are: ``keep_unclear`` copies them, nothing clears them.
 
     ``writes`` is an export the capture is about to write: it gives the
     design's real name, where ``key`` is only its folder's.
@@ -174,18 +181,26 @@ def _claims(out: Path, names: set[str], key: str,
         rivals = set()
     else:
         if name is None:
-            fits = ([d for d in runs if d == key]
-                    or [d for d in runs if file_name(d) == file_name(key)]
-                    or (list(runs) if key == safe_name(key) else []))
+            if own_folder:      # the key is only the folder's name
+                fits = list(runs)
+            else:
+                fits = ([d for d in runs if d == key]
+                        or [d for d in runs if file_name(d) == file_name(key)]
+                        or (list(runs) if key == safe_name(key) else []))
             name = fits[0] if len(fits) == 1 else None if runs else key
         rivals = runs - {name}
+    unclear = set()
+    if rivals and (own_folder or file_name(key) not in {file_name(d) for d in captured}):
+        unclear = {f for f, d in owner.items()
+                   if f.endswith(_NAME_TAILS) and file_name(d) == file_name(key)}
+        owner = {f: d for f, d in owner.items() if f not in unclear}
     if rivals:
         mine = {d for d in same - rivals if name in captured and file_name(d) == file_name(name)}
     else:
         # Not a findings file with another design's full name, e.g. the only
         # trace of "Motor (Left/2)" beside the exports of "Motor__Left_2_".
         mine = runs | {d for d in same if d in (key, name, safe_name(d))}
-    return owner, mine, rivals
+    return owner, mine, rivals, unclear
 
 
 def _folder_files(out: Path) -> tuple[list[Path], list[Path]]:
@@ -196,7 +211,8 @@ def _folder_files(out: Path) -> tuple[list[Path], list[Path]]:
 
 def lookalikes(out: Path, key: str, writes: str | None = None) -> set[str]:
     """Other captured designs in ``out`` that this one can't be told from by
-    folder name; their files are never archived or cleared as this one's."""
+    folder name; their files are never archived or cleared as this one's. All
+    of them, if ``key`` doesn't say which one is meant."""
     files, preview = _folder_files(out)
     return _claims(out, {p.name for p in files + preview}, key, writes)[2]
 
@@ -210,7 +226,7 @@ def generated_files(out: Path, key: str, kinds=ALL_KINDS, writes: str | None = N
     (``_claims``, which also explains ``writes``).
     """
     files, preview = _folder_files(out)
-    owner, mine, _ = _claims(out, {p.name for p in files + preview}, key, writes)
+    owner, mine, _, _ = _claims(out, {p.name for p in files + preview}, key, writes)
     patterns = [pat for kind in kinds for pat in GENERATED_PATTERNS[kind]]
     return sorted({p for p in files if owner.get(p.name) in mine
                    and any(p.match(pat) for pat in patterns)}
@@ -282,14 +298,14 @@ def _history_folder(out: Path, stamp: str, files: list[Path]) -> Path:
     """``history/<stamp>/`` for this run. A later copy of the same run
     refreshes that folder; a different capture with the same stamp (two in
     one minute) gets ``<stamp>-2``, ``-3`` ... so neither is overwritten. A
-    run is the same when its export JSONs are byte-identical to the copy."""
-    exports = [f for f in files if "-thomson-export-" in f.name]
+    run is the same when ``files`` (its export JSONs) are byte-identical to
+    the copy."""
     n = 1
     while True:
         dest = out / "history" / (stamp if n == 1 else f"{stamp}-{n}")
         if not dest.exists() or all(
                 not (dest / f.relative_to(out)).exists()
-                or _same_bytes(f, dest / f.relative_to(out)) for f in exports):
+                or _same_bytes(f, dest / f.relative_to(out)) for f in files):
             return dest
         n += 1
 
@@ -312,7 +328,7 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True,
                      and not any("-thomson-export-" in f.name for f in files)):
         return None
     stamp = run_stamp(files)
-    dest = _history_folder(out, stamp, files)
+    dest = _history_folder(out, stamp, [f for f in files if "-thomson-export-" in f.name])
     findings, reports = [], []
     for src in files:
         rel = src.relative_to(out)
@@ -350,6 +366,29 @@ def snapshot_run(out: Path, key: str, require_exports: bool = True,
     for src in reports:   # a report without findings: keep it as it is
         if src.name not in rendered:
             _copy(src, dest / src.name)
+    return dest
+
+
+def keep_unclear(out: Path, key: str, writes: str | None = None) -> Path | None:
+    """Copy the findings and report that can't be given to one of the designs in
+    ``out`` (see ``_claims``) to ``history/<stamp>-review/``: the next review
+    overwrites them. No exports go with them, so the copy doesn't say whose they
+    are, and its findings still point at the files in ``out``. ``<stamp>`` is when
+    the findings were written; the same ones are copied only once."""
+    names = _claims(out, {p.name for p in _folder_files(out)[0]}, key, writes)[3]
+    files = [out / name for name in sorted(names)]
+    if not files:
+        return None
+    findings = [f for f in files if f.name.endswith("-findings.json")]
+    dest = _history_folder(out, run_stamp(findings or files) + "-review", findings or files)
+    for f in files:
+        _copy(f, dest / f.name)
+    import gen_report   # late: gen_report imports this module
+    for f in findings:
+        try:            # again, so that it describes the copy
+            gen_report.render_report(str(dest / f.name), str(dest))
+        except gen_report.ReportError as exc:   # keep the report as it was
+            print(f"note: history report not regenerated: {exc}")
     return dest
 
 
