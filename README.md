@@ -68,7 +68,7 @@ To review exports you made yourself (the manual ULP path), skip the capture with
    python tools/run_review.py --no-capture MySpecialProject
    ```
 
-It needs the `claude` command (Claude Code CLI) on your PATH. The model and spend cap come from `THOMSONLINT_MODEL` / `THOMSONLINT_BUDGET`. If a run's findings can't be used, they are set aside as `<project>-findings.json.rejected` and the ones that were in the folder before are put back (with a capture, those are in `history/`).
+It needs the `claude` command (Claude Code CLI) on your PATH. The model and spend cap come from `THOMSONLINT_MODEL` / `THOMSONLINT_BUDGET` (US dollars). If the model is an alias such as `opus`, the model it stands for is shown next to it when your Claude Code can tell (2.1.197 or later); otherwise the models the run used are listed afterwards. If Claude stops early, the script prints why; when the budget ran out, set `THOMSONLINT_BUDGET` higher. If a run's findings can't be used, they are set aside as `<project>-findings.json.rejected` and the ones that were in the folder before are put back (with a capture, those are in `history/`).
 
 ## 1. Project Overview
 

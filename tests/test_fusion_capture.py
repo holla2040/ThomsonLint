@@ -376,6 +376,7 @@ def test_a_capture_becomes_one_consistent_report(tmp_path, monkeypatch, capsys):
         [a for a in argv if not a.startswith("--run-")] + ["--skip-images", "--out", str(out)]))
     monkeypatch.setattr(run_review, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(run_review, "find_claude", lambda: "claude")
+    monkeypatch.setattr(run_review, "resolve_model", lambda _claude, _model: "model-x")
     monkeypatch.delenv("THOMSONLINT_NO_CAPTURE", raising=False)
     monkeypatch.chdir(tmp_path)
 

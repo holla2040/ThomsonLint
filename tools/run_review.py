@@ -11,7 +11,9 @@ Usage:
 
 Environment:
     THOMSONLINT_MODEL       Claude model to use (default: opus, Claude Code's
-                            alias for the current Opus)
+                            alias for the current Opus). The model an alias
+                            stands for is printed before the run if the CLI
+                            tells, else the models used are printed after it
     THOMSONLINT_BUDGET      Max spend in USD per run (default: 10 [dollars])
     THOMSONLINT_NO_CAPTURE  1 = same as --no-capture (exports you made yourself)
 
@@ -38,8 +40,9 @@ What it does, in order:
    else the envelope's ``structured_output``; repairs evidence verdicts outside
    the schema's list, e.g. "ok (see minor finding)" becomes verdict "ok" with
    the rest kept in the row's note (#38); then validate_json.py --only. If
-   claude stopped early (e.g. on its budget) but left usable findings, they are
-   still reported, with a warning; the exit code is claude's. Unusable ones are
+   claude stopped early, the reason is printed (issue #48), e.g. that the
+   budget ran out. Usable findings it left are still reported, with a warning;
+   the exit code is claude's. Unusable ones are
    set aside as <name>.rejected, and the findings that were in the folder
    before (a --no-capture run; a capture has moved them to history/) are put
    back, also after Ctrl-C.
@@ -71,6 +74,7 @@ import shared_files  # noqa: E402
 
 DEFAULT_MODEL = "opus"     # an alias, so it follows new Opus releases
 DEFAULT_BUDGET = "10"
+MODEL_LOOKUP_TIMEOUT_S = 20     # it takes about 1 s; a hung one only loses the name
 # The validator commands let the reviewer check and fix its own findings, as
 # /design-review does (issue #38). Both spellings: macOS has no ``python``
 # outside a venv.
@@ -293,6 +297,40 @@ def build_claude_cmd(claude: str, prompt: str, model: str, budget: str,
     ]
 
 
+def resolve_model(claude: str, model: str) -> str | None:
+    """The model ID ``model`` stands for, as the installed CLI says, or None.
+
+    Sends the Agent SDK's ``initialize`` request, whose answer lists the models
+    with their ``resolvedModel`` (Claude Code 2.1.197+). It holds no prompt, so
+    no model is called and nothing is spent. --safe-mode keeps hooks, plugins
+    and MCP servers from starting, but leaves model settings in force. Any
+    failure means None: this must never stop a review.
+    """
+    request = {"type": "control_request", "request_id": "models",
+               "request": {"subtype": "initialize"}}
+    try:
+        out = subprocess.run(
+            [claude, "--print", "--safe-mode", "--model", model, "--verbose",
+             "--input-format", "stream-json", "--output-format", "stream-json",
+             "--no-session-persistence"],
+            input=json.dumps(request) + "\n", capture_output=True, cwd=REPO_ROOT,
+            encoding="utf-8", errors="replace", timeout=MODEL_LOOKUP_TIMEOUT_S).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        try:
+            message = json.loads(line)
+            if message["type"] != "control_response":
+                continue
+            for entry in message["response"]["response"]["models"]:
+                if entry["value"] == model:
+                    resolved = entry.get("resolvedModel")
+                    return resolved if isinstance(resolved, str) and resolved else None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None
+
+
 def _is_json_text(text: str) -> bool:
     t = text.strip()
     if not t.startswith(("{", "[")):
@@ -304,22 +342,70 @@ def _is_json_text(text: str) -> bool:
     return True
 
 
-def summarize(envelope_text: str) -> tuple[str, object]:
-    """(console summary, structured_output) from the CLI's JSON envelope.
+def _stop_code(doc: dict) -> str | None:
+    """The envelope's own code for an early stop; None if claude finished.
+    API and login errors come with subtype "success", so that says nothing."""
+    subtype, terminal = doc.get("subtype"), doc.get("terminal_reason")
+    if isinstance(subtype, str) and subtype.startswith("error"):
+        return subtype
+    if isinstance(terminal, str) and terminal and terminal != "completed":
+        return terminal
+    return "unknown error" if doc.get("is_error") else None
 
-    The summary is Claude's closing message plus one line of run stats. It is
-    never the raw envelope or the findings JSON (issue #33): those are pages
-    long, and both are on disk (.claude.output, the findings file).
-    """
+
+def stop_reason(doc: object, budget: str) -> str | None:
+    """Why claude stopped early, in plain words (issue #48), or None if the
+    envelope gives no reason."""
+    code = _stop_code(doc) if isinstance(doc, dict) else None
+    if code is None:
+        return None
+    if (doc.get("subtype") == "error_max_budget_usd"
+            or doc.get("terminal_reason") == "budget_exhausted"):
+        return (f"the review's budget of ${budget} ran out ({code}). To allow more, set "
+                "THOMSONLINT_BUDGET to a higher amount in dollars")
+    errors = doc.get("errors")
+    said = [e for e in (errors if isinstance(errors, list) else []) if isinstance(e, str)]
+    if not said and doc.get("is_error") and isinstance(doc.get("result"), str) \
+            and not _is_json_text(doc["result"]):
+        said = [doc["result"]]
+    text = textwrap.shorten("; ".join(said), 500, placeholder=" ...").rstrip(".")
+    return f"{text} ({code})" if text else code
+
+
+def _models_used(doc: dict) -> str | None:
+    """Every model in ``modelUsage`` with its cost. Claude Code also uses small
+    models for side jobs, so with several, none is called the reviewer."""
+    usage = doc.get("modelUsage")
+    if not isinstance(usage, dict) or not usage:
+        return None
+    return ", ".join(
+        f"{name} (${u['costUSD']:.2f})"
+        if isinstance(u, dict) and isinstance(u.get("costUSD"), (int, float)) else name
+        for name, u in usage.items())
+
+
+def read_envelope(envelope_text: str) -> object:
     try:
-        doc = json.loads(envelope_text)
+        return json.loads(envelope_text)
     except json.JSONDecodeError as exc:
         raise PipelineError(f".claude.output is not valid JSON: {exc}") from exc
+
+
+def summarize(doc: object, list_models: bool = False) -> tuple[str, object]:
+    """(console summary, structured_output) from the CLI's JSON envelope.
+
+    The summary is Claude's closing message plus one line of run stats, and
+    with ``list_models`` the models used. It is never the raw envelope or the
+    findings JSON (issue #33): those are pages long, and both are on disk
+    (.claude.output, the findings file). An error's text is left to
+    ``stop_reason``.
+    """
     if not isinstance(doc, dict):
         return "", None
     lines = []
     result = doc.get("result")
-    if isinstance(result, str) and result.strip() and not _is_json_text(result):
+    if isinstance(result, str) and result.strip() and not doc.get("is_error") \
+            and not _is_json_text(result):
         lines.append(result.strip())
     stats = []
     if isinstance(doc.get("total_cost_usd"), (int, float)):
@@ -329,9 +415,12 @@ def summarize(envelope_text: str) -> tuple[str, object]:
     if isinstance(doc.get("duration_ms"), (int, float)):
         stats.append(f"{doc['duration_ms'] / 60000:.1f} min")
     if doc.get("is_error"):
-        stats.append(f"ended with an error ({doc.get('subtype', 'unknown')})")
+        stats.append("stopped early")
     if stats:
         lines.append("      Claude   : " + ", ".join(stats))
+    used = _models_used(doc) if list_models else None
+    if used:
+        lines.append(f"      Models   : {used}")
     return "\n".join(lines), doc.get("structured_output")
 
 
@@ -436,17 +525,27 @@ def _usable(findings: Path) -> bool:
                           cwd=REPO_ROOT).returncode == 0
 
 
-def settle(findings: Path, envelope: Path, rc: int) -> int:
+def settle(findings: Path, envelope: Path, rc: int, budget: str,
+           list_models: bool = False) -> int:
     """After claude ended with ``rc``: keep the findings it wrote to its file,
     else those in its structured output (its closing steps may have been
     blocked). Returns 0, or the exit code if neither can be used."""
-    summary, structured, trouble = "", None, None
+    summary, structured, trouble, reason = "", None, None, None
     try:
-        summary, structured = summarize(envelope.read_text(encoding="utf-8"))
+        doc = read_envelope(envelope.read_text(encoding="utf-8"))
+        summary, structured = summarize(doc, list_models)
+        reason = stop_reason(doc, budget)
     except (PipelineError, UnicodeDecodeError, OSError, RecursionError) as exc:
         trouble = f"{_rel(envelope)} can't be read: {exc}"
     if summary:
         print(summary)
+    if rc != 0:
+        if not reason and trouble and envelope.is_file() and envelope.stat().st_size:
+            reason = trouble
+        elif not reason:    # e.g. a bad option: only claude's stderr says why
+            reason = "it gave no reason in its output; see any message from it above"
+        stopped = f"claude stopped early: {reason}. "
+        see = f" Details: {_rel(envelope)} (exit code {rc})."
     unusable = False
     for source in ("file", "structured output"):
         if source == "structured output":
@@ -461,24 +560,29 @@ def settle(findings: Path, envelope: Path, rc: int) -> int:
                 print("      WARNING: the findings file can't be used; using the reviewer's "
                       "structured output instead.")
             if rc != 0:
-                print(f"      WARNING: claude stopped early (exit code {rc}, see "
-                      f"{_rel(envelope)}), but had written its findings; reporting "
-                      "those. They may be incomplete.")
+                print(f"      WARNING: {stopped}It had written its findings; "
+                      f"reporting those. They may be incomplete.{see}")
             elif trouble:
                 print(f"      WARNING: {trouble}; using the findings file.")
+            elif reason:
+                print(f"      WARNING: claude stopped early: {reason}. Reporting the "
+                      "findings it left; they may be incomplete.")
             print(f"      Findings : {_rel(findings)}")
             return 0
         unusable = True
         _set_aside(findings)
     abandon(findings)
     if rc != 0:
-        why = f"claude stopped (exit code {rc}, see {_rel(envelope)}) without usable findings"
-    elif unusable:
+        print(f"ERROR: {stopped}It left no usable findings; nothing was reported.{see}")
+        return rc
+    if unusable:
         why = "the reviewer's findings can't be used (see above)"
     else:
         why = trouble or "the reviewer produced no findings"
+    if reason:
+        why += f"; claude stopped early: {reason}"
     print(f"ERROR: {why}; nothing was reported.")
-    return rc or 1
+    return 1
 
 
 def coverage_problems(findings: Path) -> list[str]:
@@ -560,7 +664,9 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         print(f"[3/6] Project : {project}")
         print(f"      Scope   : {SCOPES[args.scope]}")
         print(f"      Date    : {review_date}")
-        print(f"      Model   : {model}")
+        resolved = resolve_model(claude, model)
+        alias = f" (alias to {resolved})" if resolved and resolved != model else ""
+        print(f"      Model   : {model}{alias}")
         print(f"      Budget  : ${budget}")
 
         # -- 3. Run AI review ----------------------------------------------
@@ -584,7 +690,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
                 rc = runner(cmd, cwd=REPO_ROOT, stdout=out, env=env).returncode
             # -- 4. Validate this design's findings (not every design's, #33)
             print("[5/6] Validate findings report...", flush=True)
-            failed = settle(findings, envelope_path, rc)
+            failed = settle(findings, envelope_path, rc, budget,
+                            list_models=resolved is None)
         except BaseException:       # also Ctrl-C
             abandon(findings)
             raise
