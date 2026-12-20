@@ -52,7 +52,7 @@
       "required": ["sha256", "source", "fusion_build"],
       "properties": {
         "sha256": {"description": "Of the exports beside the findings when this file was made. See tools/review_proof.py for how it is computed.", "type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "source": {"description": "fusion_capture: the exports carry the marks of tools/fusion_export.py reading a running Fusion. unknown: KiCad, the manual ULPs or hand-made.", "enum": ["fusion_capture", "unknown"]},
+        "source": {"description": "fusion_capture: the exports carry the marks of tools/fusion_export.py reading a running Fusion. kicad_capture: those of tools/kicad_capture.py. unknown: tools/kicad-export.py, the manual ULPs, hand-made or a mix.", "enum": ["fusion_capture", "kicad_capture", "unknown"]},
         "fusion_build": {"type": ["string", "null"], "pattern": "^[0-9]{1,5}(\\.[0-9]{1,5}){1,3}$"}
       }
     }

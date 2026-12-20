@@ -5,7 +5,7 @@ copy of every run: exports, images, previews, the findings file, the HTML
 report and the review proof (except in a flat folder of several designs), usable without touching any other run's files. Datasheet PDFs are not
 copied: the one copy, in ``exports/_shared/datasheets/`` or the export folder,
 serves every run, nothing here deletes it, and the copied findings keep
-pointing at it. The capture (``fusion_export.py``) takes the
+pointing at it. The capture (``fusion_export.py`` or ``kicad_capture.py``) takes the
 copy at its start (to keep the previous run) and its end; ``gen_report.py``
 takes it again once the report is written, so the run's copy is complete.
 

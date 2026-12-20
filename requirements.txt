@@ -1,9 +1,12 @@
 # Runtime: validate_json.py, tools/validate_findings.py, tools/gen_report.py.
 jsonschema
-# tools/fusion_export.py: reviewer-sized preview copies of the renders
+# tools/fusion_export.py, tools/kicad_capture.py: reviewer-sized preview copies of the renders
 # (exports/<design>/preview/). Optional — without it the capture skips previews.
 Pillow
+# tools/kicad_capture.py: turns kicad-cli's SVG drawings into the PNG renders
+# (the reviewer can look at a PNG; an SVG reaches it as XML text). Required.
+pymupdf
 # Everything else (fusion_bridge, kicad-export, gen_context, run_review) is
-# standard library only.
+# standard library only; kicad_capture.py also needs KiCad's kicad-cli.
 # Development: the tests in tests/ also need pytest (pip install pytest); some
 # need bash, Node or a browser and skip without them (see CLAUDE.md, Tests).

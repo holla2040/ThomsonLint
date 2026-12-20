@@ -5,7 +5,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-# Everything a review run executes or reads. A module missing here makes the
+# Everything a review run executes or reads (the capture modules are left out:
+# run_review imports them only to capture, and these tests replace the capture). A module missing here makes the
 # pipeline skip that step with a warning, so tests must also assert that no
 # "could not check" warning was printed.
 PIPELINE_FILES = (

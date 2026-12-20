@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export KiCad 9 schematic and board data for ThomsonLint AI design review.
+"""Export KiCad 9 / 10 schematic and board data for ThomsonLint AI design review.
 
 Produces JSON files equivalent to the Fusion Electronics ULP export, but by
 parsing KiCad S-expression files directly. No KiCad installation required.
@@ -17,9 +17,15 @@ import os
 import re
 import sys
 from collections import defaultdict
-from datetime import datetime, timezone
+import time
 
 VERSION = "1.0"
+
+
+def export_date():
+    """Local time in the format every export's ``export_date`` uses (issue #25;
+    ``run_history.EXPORT_DATE_FMT``), e.g. ``11/30/2026 9:47 PM``."""
+    return time.strftime("%m/%d/%Y %I:%M %p").lstrip("0").replace("/0", "/")
 
 # ============================================================================
 # S-Expression Parser
@@ -1417,7 +1423,7 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
     """Build schematic JSON structure."""
     data = {
         'thomsonlint_version': VERSION,
-        'export_date': datetime.now(timezone.utc).isoformat(),
+        'export_date': export_date(),
         'mode': 'schematic',
         'project': {
             'name': project_name,
@@ -1608,7 +1614,7 @@ def build_board_json(board_data, ic_refs=None):
 
     data = {
         'thomsonlint_version': VERSION,
-        'export_date': datetime.now(timezone.utc).isoformat(),
+        'export_date': export_date(),
         'mode': 'board',
         'components': components,
         'board': board_info,
@@ -1647,9 +1653,71 @@ def build_net_pin_mapping(board_data, sch_components):
 # CLI Entry Point
 # ============================================================================
 
+def design_key(name):
+    """Folder name for a design under exports/: kicad_capture.design_key's
+    rule. Everything but letters, digits, '-' and '_' becomes '_'."""
+    return "".join(c if (c.isalnum() or c in "-_") else "_" for c in name) or "design"
+
+
+def build_exports(pro_path, log=sys.stderr):
+    """Parse a project and build its exports. Returns a dict: ``base_name``
+    (the .kicad_pro's stem), ``sch`` and ``brd`` (the JSON documents, or None
+    when the project has no schematic / board), and ``board_data`` (the parsed
+    board, for callers that need more of it, e.g. ``kicad_capture.py``)."""
+    project_dir = os.path.dirname(pro_path)
+    base_name = os.path.splitext(os.path.basename(pro_path))[0]
+
+    sch_path = os.path.join(project_dir, base_name + '.kicad_sch')
+    pcb_path = os.path.join(project_dir, base_name + '.kicad_pcb')
+    has_sch = os.path.isfile(sch_path)
+    has_pcb = os.path.isfile(pcb_path)
+    result = {'base_name': base_name, 'sch': None, 'brd': None, 'board_data': None,
+              'sch_path': sch_path if has_sch else None,
+              'pcb_path': pcb_path if has_pcb else None}
+    if not has_sch and not has_pcb:
+        return result
+
+    # Read project file
+    print(f"Reading project: {base_name}", file=log)
+    net_class_map, net_classes, project_meta = read_kicad_project(pro_path)
+    project_name = project_meta.get('ProjectTitle', base_name)
+
+    # Parse board first (provides authoritative netlist)
+    board_data = None
+    if has_pcb:
+        print("Parsing board...", file=log)
+        board_data = parse_board(pcb_path)
+    result['board_data'] = board_data
+
+    # Parse schematic
+    sch_components = []
+    lib_pin_types = {}
+    sheet_count = 0
+    if has_sch:
+        print("Parsing schematic...", file=log)
+        sch_components, lib_pin_types, sheet_count = parse_schematic(
+            sch_path, project_dir, project_name=base_name)
+        print(f"  Found {len(sch_components)} components across {sheet_count} sheets", file=log)
+
+        pcb_nets_data = None
+        if board_data:
+            net_pins = build_net_pin_mapping(board_data, sch_components)
+            pcb_nets_data = {'nets': board_data['nets'], 'net_pins': dict(net_pins)}
+        result['sch'] = build_schematic_json(
+            project_name, sch_components, lib_pin_types,
+            net_class_map, net_classes, sheet_count, pcb_nets_data)
+
+    if has_pcb and board_data:
+        ic_refs = ({c['ref'] for c in sch_components if c['type'] == 'IC'}
+                   if sch_components else None)
+        result['brd'] = build_board_json(board_data, ic_refs)
+    result['sch_components'] = sch_components
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description='Export KiCad 9 project data for ThomsonLint AI design review.')
+        description='Export KiCad 9 / 10 project data for ThomsonLint AI design review.')
     parser.add_argument('project_path', help='Path to .kicad_pro file')
     parser.add_argument('--output', '-o', default=None,
                         help='Output directory (default: exports/<project>/ in this repo)')
@@ -1660,81 +1728,51 @@ def main():
         print(f"Error: file not found: {pro_path}", file=sys.stderr)
         sys.exit(1)
 
-    project_dir = os.path.dirname(pro_path)
     base_name = os.path.splitext(os.path.basename(pro_path))[0]
-
-    # Derive paths
-    sch_path = os.path.join(project_dir, base_name + '.kicad_sch')
-    pcb_path = os.path.join(project_dir, base_name + '.kicad_pcb')
-    has_sch = os.path.isfile(sch_path)
-    has_pcb = os.path.isfile(pcb_path)
-
-    if not has_sch and not has_pcb:
+    project_dir = os.path.dirname(pro_path)
+    if not (os.path.isfile(os.path.join(project_dir, base_name + '.kicad_sch'))
+            or os.path.isfile(os.path.join(project_dir, base_name + '.kicad_pcb'))):
         print(f"Error: no .kicad_sch or .kicad_pcb found for {base_name}", file=sys.stderr)
         sys.exit(1)
 
     # Output directory: default to repo-root/exports/<project>/ — one folder
-    # per design, so reviews of different designs never mix.
+    # per design, so reviews of different designs never mix. The folder rule
+    # is fusion_export.design_key's (run_history.safe_name); this script
+    # keeps its own copy, standard library only.
     if args.output:
         out_dir = os.path.abspath(args.output)
     else:
         script_dir = os.path.dirname(os.path.abspath(__file__))
         repo_root = os.path.dirname(script_dir)  # tools/ -> repo root
-        out_dir = os.path.join(repo_root, 'exports', base_name.replace(' ', '_'))
+        out_dir = os.path.join(repo_root, 'exports', design_key(base_name))
+        # Before the shared rule, only spaces became '_': keep using such a
+        # folder (kicad_capture.export_folder does the same).
+        legacy = os.path.join(repo_root, 'exports', base_name.replace(' ', '_'))
+        if legacy != out_dir and os.path.isdir(legacy) and not os.path.exists(out_dir):
+            print(f"note: using {os.path.basename(legacy)}/, made by an earlier version; "
+                  f"rename it to {os.path.basename(out_dir)}/ to follow the current rule",
+                  file=sys.stderr)
+            out_dir = legacy
     os.makedirs(out_dir, exist_ok=True)
 
-    # Read project file
-    print(f"Reading project: {base_name}", file=sys.stderr)
-    net_class_map, net_classes, project_meta = read_kicad_project(pro_path)
-    project_name = project_meta.get('ProjectTitle', base_name)
+    built = build_exports(pro_path)
+    board_data = built['board_data']
+    sch_components = built.get('sch_components') or []
 
-    # Parse board first (provides authoritative netlist)
-    board_data = None
-    if has_pcb:
-        print("Parsing board...", file=sys.stderr)
-        board_data = parse_board(pcb_path)
-
-    # Parse schematic
-    sch_components = []
-    lib_pin_types = {}
-    sheet_count = 0
-    if has_sch:
-        print("Parsing schematic...", file=sys.stderr)
-        sch_components, lib_pin_types, sheet_count = parse_schematic(
-            sch_path, project_dir, project_name=base_name)
-        print(f"  Found {len(sch_components)} components across {sheet_count} sheets", file=sys.stderr)
-
-    # Generate schematic JSON
-    if has_sch:
-        print("Building schematic JSON...", file=sys.stderr)
-        pcb_nets_data = None
-        if board_data:
-            net_pins = build_net_pin_mapping(board_data, sch_components)
-            pcb_nets_data = {'nets': board_data['nets'], 'net_pins': dict(net_pins)}
-
-        sch_json = build_schematic_json(
-            project_name, sch_components, lib_pin_types,
-            net_class_map, net_classes, sheet_count, pcb_nets_data)
-
+    if built['sch'] is not None:
         sch_out = os.path.join(out_dir, f"{base_name}-thomson-export-sch.json")
         with open(sch_out, 'w', encoding='utf-8') as f:
-            json.dump(sch_json, f, indent=2, ensure_ascii=False)
+            json.dump(built['sch'], f, indent=2, ensure_ascii=False)
         print(f"  Wrote: {sch_out}", file=sys.stderr)
 
-    # Generate board JSON
-    if has_pcb and board_data:
-        print("Building board JSON...", file=sys.stderr)
-        ic_refs = ({c['ref'] for c in sch_components if c['type'] == 'IC'}
-                   if sch_components else None)
-        brd_json = build_board_json(board_data, ic_refs)
-
+    if built['brd'] is not None:
         brd_out = os.path.join(out_dir, f"{base_name}-thomson-export-brd.json")
         with open(brd_out, 'w', encoding='utf-8') as f:
-            json.dump(brd_json, f, indent=2, ensure_ascii=False)
+            json.dump(built['brd'], f, indent=2, ensure_ascii=False)
         print(f"  Wrote: {brd_out}", file=sys.stderr)
 
     # Summary
-    if has_sch and has_pcb and board_data:
+    if built['sch'] is not None and board_data:
         n_nets = len([n for nid, n in board_data['nets'].items() if nid != 0 and n])
         n_segs = len(board_data['segments'])
         n_vias = len(board_data['vias'])

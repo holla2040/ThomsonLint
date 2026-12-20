@@ -839,9 +839,9 @@ def test_run_review_scope_sch_skips_the_board_capture(tmp_path, monkeypatch):
 def test_run_review_scope_prompts():
     sch = "exports/p/p-thomson-export-sch.json"
     brd = "exports/p/p-thomson-export-brd.json"
-    p = run_review.build_prompt("p", "2026-12-09", sch, brd, captured=True, scope="sch")
+    p = run_review.build_prompt("p", "2026-12-09", sch, brd, captured="Fusion", scope="sch")
     assert brd not in p and "review_scope to 'schematic'" in p
-    p = run_review.build_prompt("p", "2026-12-09", sch, brd, captured=True, scope="brd")
+    p = run_review.build_prompt("p", "2026-12-09", sch, brd, captured="Fusion", scope="brd")
     assert brd in p and "layout findings only" in p and "review_scope to 'board'" in p
     assert "review_scope" not in run_review.build_prompt("p", "2026-12-09", sch, brd)
 

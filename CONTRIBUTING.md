@@ -51,7 +51,7 @@ This repository is intended to be a **living knowledge base and ontology** for A
 3. Make your changes:
    - Update relevant files (`docs/`, `ontology/`, `examples/`).
 4. Run `python validate_json.py` and, if you changed code, the tests (`python -m pytest -q tests`).
-5. Commit, then run a ThomsonLint review with your branch on a real Fusion design.
+5. Commit, then run a ThomsonLint review with your branch on a real design.
 6. Open a pull request with:
    - A clear description of your changes.
    - Rationale and references, if applicable.
@@ -59,7 +59,7 @@ This repository is intended to be a **living knowledge base and ontology** for A
 
 ### The review proof
 
-Every finished review writes `exports/<design>/thomsonlint-proof.json` next to its report. Drag that file into the pull request. It says which ThomsonLint commit ran, when, with which models (if known; a name not in the form of Anthropic's is given as `other`), which checks ran and whether they passed, and gives a SHA-256 hash of the design export. It holds no design or file names, part names, nets, findings, counts or ERC / DRC results; every field is listed in [tests/review_proof_schema.json](./tests/review_proof_schema.json). It is short, so read it before you attach it. **Never attach the exports, images, findings or report themselves.**
+Every finished review writes `exports/<design>/thomsonlint-proof.json` next to its report. Drag that file into the pull request. It says which ThomsonLint commit ran, when, with which models (if known; a name not in the form of Anthropic's is given as `other`), which checks ran and whether they passed, whether the export came from a Fusion or a KiCad capture, and gives a SHA-256 hash of the design export. It holds no design or file names, part names, nets, findings, counts or ERC / DRC results; every field is listed in [tests/review_proof_schema.json](./tests/review_proof_schema.json). It is short, so read it before you attach it. **Never attach the exports, images, findings or report themselves.**
 
 - It records what happened: a check that failed says `failed`, a run that stopped early says `completed: false`, and what isn't known is `null` or `unknown`. `/design-review` doesn't tell ThomsonLint the model, so `models` is `null` there.
 - No new file is written if the run ends without a report (a file already there is from an earlier run: look at its `date`), if `gen_report.py --output` writes the report elsewhere, if there are no exports beside the findings, or if you make an old review's report again with another ThomsonLint commit. Making a report again otherwise makes the proof again, with today's `date`, the exports now in the folder and, after `run_review.py`, without the models and `completed`; the review's own date is `review.date`.

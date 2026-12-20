@@ -185,7 +185,7 @@ def other_designs(findings, findings_path: Path, hard_errors) -> set[str]:
 
 BOARD_ONLY_INPUTS = ("-thomson-export-brd.json", "-thomson-export-stack.json",
                      "-thomson-export-drc.json")
-BOARD_IMAGE_MARKERS = ("-img-cu-", "-img-silk-")
+BOARD_IMAGE_MARKERS = ("-img-cu-", "-img-silk-", "-img-3d-")
 
 
 def out_of_scope(path: Path, scope: str) -> bool:
