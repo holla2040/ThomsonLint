@@ -34,7 +34,7 @@ see the feasibility doc):
 New in this path (no ULP equivalent):
 
 - ``brd`` also writes ``-thomson-export-drc.json`` — Fusion's own DRC results
-  from ``electronics.Error`` (Fusion Insider 2707.0.73+, preview API), with
+  from ``electronics.Error`` (Fusion 2707.0.73+, preview API), with
   ``results_current`` saying whether a full DRC ran since the last edit
   (2707.1.23+). On builds without the entity it is skipped.
 - Fusion 2707.1.23 fields (export version 1.1, all additive): pin maps,
