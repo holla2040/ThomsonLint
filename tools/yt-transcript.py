@@ -4,7 +4,8 @@
 Downloads the video's English subtitles (manual if present, else auto-generated)
 with yt-dlp, cleans the rolling-caption duplicates into timestamped paragraphs,
 and writes a transcript .txt whose header carries the creator metadata needed
-for the **Source:** attribution line required by CLAUDE.md / CONTRIBUTING.md.
+for the **Source:** attribution line required by CONTRIBUTING.md and the
+add-kb-content skill (.claude/skills/add-kb-content/SKILL.md).
 
 Usage:
     python tools/yt-transcript.py <youtube-url> [--output <dir>] [--yt-dlp <path>]
@@ -134,7 +135,7 @@ def main():
     print(f'\nNEXT STEP (attribution): visit the creator homepage —\n'
           f'  {creator_home}\n'
           f'and record the creator name, channel, and any site links for the\n'
-          f'**Source:** line of the KB section (see CLAUDE.md "Source Attribution").')
+          f'**Source:** line of the KB section (see .claude/skills/add-kb-content/SKILL.md, "Source Attribution").')
 
 
 if __name__ == '__main__':

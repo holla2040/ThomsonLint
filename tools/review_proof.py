@@ -123,6 +123,7 @@ def check_results(findings_path: Path, findings: dict) -> dict:
 def design_export(exports: list[Path]) -> tuple[dict, dict]:
     """(the hash and where the exports came from, whether ERC and DRC ran)."""
     captured, builds, ran = [], set(), {"erc": None, "drc": None}
+    tools = set()
     for path in exports:
         doc = gen_report._load_export(path)[0]
         doc = doc if isinstance(doc, dict) else {}
@@ -136,13 +137,17 @@ def design_export(exports: list[Path]) -> tuple[dict, dict]:
             info = info if isinstance(info, dict) else {}
             extra = doc.get("supplement")
             extra = extra if isinstance(extra, dict) else {}
-            # Only fusion_export.py, reading a running Fusion, writes these.
+            # Only fusion_export.py, reading a running Fusion, and
+            # kicad_capture.py (which marks its block "tool": "kicad") write these.
             captured.append(info.get("available") is True or extra.get("available") is True)
+            tools.add("kicad" if info.get("tool") == "kicad" else "fusion")
             builds.add(_matching(BUILD, info.get("fusion_build")))
-    live = bool(captured) and all(captured)
+    live = bool(captured) and all(captured) and len(tools) == 1
+    source = f"{tools.pop()}_capture" if live else "unknown"
     return ({"sha256": gen_report.export_digest(exports),
-             "source": "fusion_capture" if live else "unknown",
-             "fusion_build": builds.pop() if live and len(builds) == 1 else None},
+             "source": source,
+             "fusion_build": (builds.pop() if source == "fusion_capture" and len(builds) == 1
+                              else None)},
             {"erc_run_by_capture": ran["erc"], "drc_run_by_capture": ran["drc"]})
 
 

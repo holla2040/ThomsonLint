@@ -8,6 +8,8 @@ Usage:
                                                   # review existing exports, no Fusion
     python tools/run_review.py --scope sch        # schematic findings only (no board capture)
     python tools/run_review.py --scope brd        # layout findings only
+    python tools/run_review.py --kicad path/to/Project.kicad_pro
+                                                  # capture a KiCad project instead of Fusion
 
 Environment:
     THOMSONLINT_MODEL       Claude model to use (default: opus, Claude Code's
@@ -16,6 +18,9 @@ Environment:
                             tells, else the models used are printed after it
     THOMSONLINT_BUDGET      Max spend in USD per run (default: 10 [dollars])
     THOMSONLINT_NO_CAPTURE  1 = same as --no-capture (exports you made yourself)
+    THOMSONLINT_KICAD_PROJECT  a .kicad_pro (or its folder): same as --kicad
+    KICAD_CLI               kicad-cli to use (default: PATH, then the standard
+                            install folders)
 
 Requirements: the ``claude`` (Claude Code CLI) on PATH. The CLI's JSON
 envelope is parsed here. The validate and report steps run under the same
@@ -26,6 +31,8 @@ What it does, in order:
 1. Captures the design open in Fusion (issue #34): ``fusion_bridge.py ping``,
    then ``fusion_export.py all --run-erc --run-drc`` (issue #37); the review is of the folder that capture
    wrote. If Fusion does not answer, it stops before anything is spent.
+   With --kicad (or THOMSONLINT_KICAD_PROJECT) it captures that KiCad project
+   with ``kicad_capture.py all`` instead (ERC and DRC always run there).
    With --no-capture it instead finds the design under exports/: its folder
    exports/<design>/, or a legacy flat exports/*-thomson-export-sch.json
 2. Regenerates review_instructions.txt (tools/gen_context.py)
@@ -188,6 +195,25 @@ def capture_from_fusion(project: str | None, scope: str = "full") -> tuple[str, 
     return detect_project(folder.parent, folder.name)
 
 
+def capture_from_kicad(kicad: str, project: str | None,
+                       scope: str = "full") -> tuple[str, Path, Path | None]:
+    """Capture a KiCad project (``kicad_capture.py all``), return detect_project's
+    tuple for the folder it wrote. Raises PipelineError, before any money is
+    spent, if kicad-cli is missing or the capture fails."""
+    import kicad_capture  # late: only a KiCad review needs it
+
+    args = kicad_capture.build_args(
+        ["all", kicad] + (["--no-board"] if scope == "sch" else []))
+    if kicad_capture.run(args) != 0:
+        raise PipelineError("The KiCad capture failed (see above); nothing was reviewed.")
+    folder = Path(args._resolved_out)
+    if project and project != folder.name:
+        raise PipelineError(
+            f"You asked for '{project}', but {kicad} is captured to {_rel(folder)}. "
+            "Leave out the name, or name that folder.")
+    return detect_project(folder.parent, folder.name)
+
+
 def find_claude() -> str:
     """The ``claude`` executable on PATH (PATHEXT-aware on Windows)."""
     claude = shutil.which("claude")
@@ -204,8 +230,10 @@ def find_claude() -> str:
 
 
 def build_prompt(project: str, review_date: str, sch: str | None = None,
-                 brd: str | None = None, captured: bool = False,
+                 brd: str | None = None, captured: str | None = None,
                  scope: str = "full") -> str:
+    """``captured``: what captured the exports just now ("Fusion" or "KiCad"),
+    or None when the review reads exports already in the folder."""
     if sch is None:   # legacy flat exports/
         sch = f"exports/{project}-thomson-export-sch.json"
         brd = brd or f"exports/{project}-thomson-export-brd.json"
@@ -223,11 +251,13 @@ def build_prompt(project: str, review_date: str, sch: str | None = None,
                "report layout findings only, reading the schematic for context; "
                "set review_scope to 'board'. ",
     }.get(scope, "")
-    step0 = ("The exports were captured from Fusion just before this run: skip "
-             "Step 0 (Live Fusion Capture) and do not try to reach Fusion. "
+    step0 = (f"The exports were captured from {captured} just before this run: skip "
+             "Step 0 (Live Fusion Capture / KiCad Capture) and do not try to reach "
+             "Fusion or run kicad-cli. "
              if captured else
-             "Skip Step 0 (Live Fusion Capture): review the exports already in the "
-             "export folder and do not try to reach Fusion. ")
+             "Skip Step 0 (Live Fusion Capture / KiCad Capture): review the exports "
+             "already in the export folder and do not try to reach Fusion or run "
+             "kicad-cli. ")
     return (
         "Follow the instructions in review_instructions.txt exactly. "
         f"The export folder is {folder}/: write every working file there and "
@@ -614,6 +644,10 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
                    help="sch:  schematic findings only, no board capture\n"
                         "brd:  layout findings only\n"
                         "full: everything (default)")
+    p.add_argument("--kicad", default=os.environ.get("THOMSONLINT_KICAD_PROJECT") or None,
+                   metavar="<project.kicad_pro>",
+                   help="capture this KiCad project (or the folder holding it) with\n"
+                        "kicad-cli instead of Fusion (also THOMSONLINT_KICAD_PROJECT)")
     p.add_argument("--no-capture", action="store_true",
                    help="don't capture from Fusion; review the existing exports "
                         "(also THOMSONLINT_NO_CAPTURE=1)")
@@ -646,6 +680,12 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
             project, sch, brd = detect_project(exports, args.project)
             print(f"[1/6] Using existing exports in {_rel(sch.parent)}/ (no capture)",
                   flush=True)
+            if args.kicad:
+                print(f"note: {args.kicad} is not captured: no capture was asked for "
+                      "(--no-capture / THOMSONLINT_NO_CAPTURE)", file=sys.stderr)
+        elif args.kicad:
+            print(f"[1/6] Capturing the KiCad project {args.kicad}...", flush=True)
+            project, sch, brd = capture_from_kicad(args.kicad, args.project, args.scope)
         else:
             print("[1/6] Capturing the design open in Fusion...", flush=True)
             project, sch, brd = capture_from_fusion(args.project, args.scope)
@@ -677,7 +717,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
         cmd = build_claude_cmd(claude, build_prompt(project, review_date,
                                                     _rel(sch),
                                                     _rel(brd) if brd else None,
-                                                    captured=not no_capture,
+                                                    captured=(None if no_capture else
+                                                              "KiCad" if args.kicad else "Fusion"),
                                                     scope=args.scope),
                                model, budget, schema_text)
         envelope_path = folder / ".claude.output"

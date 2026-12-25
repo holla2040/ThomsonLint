@@ -443,9 +443,13 @@ function renderDesignVersion() {
   (DESIGN_INFO.documents || []).forEach(d => {
     if (!d.available) { lines.push(`${d.role}: version unknown (${d.reason || "not recorded"})`); return; }
     let t = `${d.role}: ${d.name}`;
-    if (d.version != null) t += ` — version ${d.version}` + (d.latest_version != null && d.latest_version !== d.version ? ` (latest is ${d.latest_version})` : "");
+    // A KiCad document's version is its title block's revision.
+    if (d.version != null) t += (d.tool === "kicad" ? ` — rev ${d.version}` : ` — version ${d.version}`) + (d.latest_version != null && d.latest_version !== d.version ? ` (latest is ${d.latest_version})` : "");
     if (d.saved_at) t += `, saved ${d.saved_at.replace("T", " ").replace("Z", " UTC")}`;
     if (d.saved_by) t += ` by ${d.saved_by}`;
+    // KiCad captures (tools/kicad_capture.py): git state and whether KiCad had it open.
+    if (d.git_commit) t += `, git ${d.git_commit}` + (d.git_uncommitted_changes ? " plus uncommitted changes" : "");
+    if (d.open_in_kicad) t += " — open in KiCad at capture (edits not saved there are not in this review)";
     if (d.unsaved_changes) t += " — HAD UNSAVED CHANGES at capture (matches no saved version)";
     if (d.unsaved_changes_at_end && !d.unsaved_changes) t += " — capture left it modified";
     lines.push(t);
@@ -464,7 +468,15 @@ function renderDesignVersion() {
 
 function imageHrefFromSource(s) {
   if (!s) return null;
-  const m = String(s).match(/(\S+\.(?:png|jpe?g|svg))/i);
+  // A source names its file first, optionally followed by a locator
+  // ("<file>.png — pour gap near C12"), and file names may contain spaces
+  // ("exports/Motor Left/Motor Left-img-sch-p1.png"; KiCad keeps the
+  // project's spaces). Take everything up to the first image extension,
+  // unless that span holds a separator, i.e. the file comes after some text
+  // ("Fig. 3 — foo.png"): then only the last whitespace-free word.
+  const text = String(s);
+  const whole = text.match(/^\s*\[?(.+?\.(?:png|jpe?g|svg))(?=$|[\s,;:)\]])/i);
+  const m = whole && !/\s[—–-]\s|[:;,]\s/.test(whole[1]) ? whole : text.match(/(\S+\.(?:png|jpe?g|svg))/i);
   if (!m) return null;
   let href = m[1];
   // A path into the report's own folder resolves relative to the report —

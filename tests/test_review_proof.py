@@ -105,7 +105,11 @@ def test_nothing_from_the_design_gets_in(root):
     the checkout's record in the findings, even where a fixed word belongs."""
     name = f"{SECRET}Board"
     document = {"available": True, "name": SECRET, "saved_by": SECRET, "fusion_build": f"2707.1 {SECRET}",
-                "project": SECRET, "read_source": SECRET, "file_id": SECRET}
+                "project": SECRET, "read_source": SECRET, "file_id": SECRET,
+                # kicad_capture.py's fields (only "tool" is read, as a fixed word)
+                "tool": SECRET, "title": SECRET, "version": SECRET, "git_commit": SECRET,
+                "git_uncommitted_changes": SECRET, "open_in_kicad": SECRET,
+                "kicad_cli_version": SECRET}
     common = {SECRET: SECRET, "components": [{"ref": SECRET, "attributes": {SECRET: SECRET}}],
               "nets": [{"name": SECRET}], "supplement": {"available": SECRET, "reason": SECRET}}
     doc = sample_findings(name)
@@ -133,6 +137,15 @@ def test_nothing_from_the_design_gets_in(root):
     assert proof["checks"]["validate_findings"] == "failed"       # the PDF is not cited
     assert proof["checks"]["erc_run_by_capture"] is None
     assert proof["design_export"]["fusion_build"] is None
+    # A KiCad capture's document block, every value planted.
+    kicad = dict(document, tool="kicad")
+    findings = _design(root, "k" + name, sample_findings("k" + name),
+                       {**common, "project": {"name": SECRET, "document": kicad}},
+                       {**common, "document": kicad})
+    proof, _ = _report(root, findings)
+    raw = (findings.parent / NAME).read_text(encoding="utf-8")
+    assert SECRET.lower() not in raw.lower() and not re.search(r"board|[\\/]", raw.lower())
+    assert proof["design_export"]["source"] == "kicad_capture"
 
 
 def test_nothing_from_git_names_gets_in(monkeypatch):

@@ -96,6 +96,25 @@ return [accepted, document.querySelector("#stats").textContent, localStorage.get
     assert reopened[0] == result["literal"] and "Ignored: 1" in reopened[1] and reopened[2] is None
 
 
+def test_image_sources_with_spaces_link_to_the_file(tmp_path):
+    """A KiCad project keeps its spaces in the export file names; the whole
+    name must reach the link, not just the part after the last space."""
+    doc = json.loads((ROOT / "tests/sample_findings.json").read_bytes())
+    doc["issues"] = doc["issues"][:1]
+    page = render(tmp_path, doc)
+    cases = {
+        "exports/Motor Left/Motor Left-img-sch-p1.png": "Motor Left-img-sch-p1.png",
+        "exports/Motor Left/Motor Left-img-cu-L1-F_Cu.png — pour gap near C12": "Motor Left-img-cu-L1-F_Cu.png",
+        "Motor Left-img-silk-top.png": "Motor Left-img-silk-top.png",
+        "sample_brd-img-cu-L2-GND.png — pour gap visible near C12": "sample_brd-img-cu-L2-GND.png",
+        "Fig. 3 — sample_brd-img-silk-top.png": "sample_brd-img-silk-top.png",
+        "see note: sample_brd-img-silk-bot.png": "sample_brd-img-silk-bot.png",
+        "exports/_shared/datasheets/Boost - MT3608 - SOT23-6.pdf p.4": None,
+    }
+    result = run_page(page, "return %s.map(s => imageHrefFromSource(s));" % json.dumps(list(cases)))
+    assert result == list(cases.values())
+
+
 def test_reordered_issues_do_not_inherit_each_others_status(tmp_path):
     doc = json.loads((ROOT / "tests/sample_findings.json").read_bytes())
     doc["issues"] = doc["issues"][:2]

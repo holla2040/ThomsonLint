@@ -19,7 +19,10 @@ cd ThomsonLint
    One command per editor produces the JSON connectivity export, layer stackup JSON (board only), and high-resolution image renders. To customise output paths or DPI, run the three underlying ULPs ([fusion-electronics-export.ulp](./tools/fusion-electronics-export.ulp), [fusion-electronics-stackup.ulp](./tools/fusion-electronics-stackup.ulp), and [fusion-electronics-images.ulp](./tools/fusion-electronics-images.ulp)) directly — see [Reading from Fusion Electronics](#reading-from-fusion-electronics).
 
 **KiCad 9 / 10:**
-1. Run `python tools/kicad-export.py path/to/MyProject.kicad_pro`
+
+> With KiCad installed, Claude Code captures the project itself (exports, a fresh ERC and DRC, the stackup with copper weights, schematic, layer and 3D renders) through `kicad-cli`: type `/design-review path/to/MyProject.kicad_pro`. See [Step 1 (Alternative)](#step-1-alternative-export-design-data-from-kicad-9--10).
+
+1. Or capture it yourself: `python tools/kicad_capture.py all path/to/MyProject.kicad_pro` (without KiCad installed, `python tools/kicad-export.py path/to/MyProject.kicad_pro` writes the two JSON exports only)
 
 **Then** [run Claude Code](#step-3-start-a-claude-code-review-session) from the repo root and type `/design-review` at the prompt:
 
@@ -36,7 +39,8 @@ cd ThomsonLint
 The tools run natively wherever Fusion runs — **Windows** (PowerShell) and **macOS** — with the same commands on both. No WSL is needed (see [Running under WSL2](#running-under-wsl2-legacy) if you still use it).
 
 - **Python 3.10+**
-- **jsonschema** (validation and report generation) — install into a virtual environment from the repo root:
+- **KiCad 9 or 10** for KiCad reviews — its `kicad-cli` is found on PATH, in the standard install folder, or through `KICAD_CLI`
+- **jsonschema** (validation and report generation), **Pillow** (preview images) and **PyMuPDF** (KiCad renders) — install into a virtual environment from the repo root:
   ```powershell
   # Windows (PowerShell)
   py -m venv .venv
@@ -61,6 +65,11 @@ The tools run natively wherever Fusion runs — **Windows** (PowerShell) and **m
 Naming the design makes it check that Fusion has that design open:
    ```bash
    python tools/run_review.py MySpecialProject
+   ```
+
+For a KiCad project, `--kicad` (or `THOMSONLINT_KICAD_PROJECT`) captures that project with `kicad_capture.py all` instead of Fusion; it stops before anything is spent if `kicad-cli` is missing or fails:
+   ```bash
+   python tools/run_review.py --kicad path/to/MyProject.kicad_pro
    ```
 
 To review exports you made yourself (the manual ULP path), skip the capture with `--no-capture` or `THOMSONLINT_NO_CAPTURE=1`; the design then comes from `exports/`, and must be named if there is more than one:
@@ -113,8 +122,9 @@ The repository is organized as follows:
 -   [tools/fusion-electronics-export.ulp](./tools/fusion-electronics-export.ulp): ULP that exports schematic and board connectivity/placement to JSON. Run from each editor.
 -   [tools/fusion-electronics-stackup.ulp](./tools/fusion-electronics-stackup.ulp): ULP that exports the layer stack (copper ordering, used-vs-unused layers) to JSON. Run from the board editor.
 -   [tools/fusion-electronics-images.ulp](./tools/fusion-electronics-images.ulp): ULP that renders the schematic sheets and per-layer board images as high-resolution PNGs (300 DPI schematic / 1200 DPI board defaults). Run from each editor.
--   [tools/kicad-export.py](./tools/kicad-export.py): Standalone Python script to export KiCad 9 / 10 designs for review.
--   [tools/yt-transcript.py](./tools/yt-transcript.py): Pulls a YouTube video transcript (via yt-dlp) with creator metadata in the header, as raw material for knowledge-base additions. See [CLAUDE.md](./CLAUDE.md) "Ingesting YouTube Content" — KB additions derived from a video must credit the creator (their homepage info feeds the `**Source:**` line).
+-   [tools/kicad_capture.py](./tools/kicad_capture.py): KiCad 9 / 10 capture through `kicad-cli`: the same exports, ERC / DRC, stackup (copper weight from the board's own stackup), renders and run history as the Fusion capture.
+-   [tools/kicad-export.py](./tools/kicad-export.py): Standalone Python script (no KiCad install needed) that writes the schematic and board JSON of a KiCad 9 / 10 project; `kicad_capture.py` uses its parser.
+-   [tools/yt-transcript.py](./tools/yt-transcript.py): Pulls a YouTube video transcript (via yt-dlp) with creator metadata in the header, as raw material for knowledge-base additions. See the `add-kb-content` skill ([.claude/skills/add-kb-content/SKILL.md](./.claude/skills/add-kb-content/SKILL.md)), "Ingesting YouTube Content" — KB additions derived from a video must credit the creator (their homepage info feeds the `**Source:**` line).
 -   [tools/validate_findings.py](./tools/validate_findings.py): Coverage validator — schema-checks the findings JSON, lists every input in the design's folder, and every shared datasheet for a part it places, not cited in any `evidence[].source`, flags missing required fields, and rejects issues about a datasheet file or claiming a fuse rating or part number is missing when the part's attributes hold it. Mandatory gate before generating the HTML report.
 -   [tools/gen_report.py](./tools/gen_report.py): Generates the self-contained HTML review report from findings JSON; embeds image evidence as inline thumbnails.
 -   [tools/review_proof.py](./tools/review_proof.py): Writes the review proof for pull requests (run by `gen_report.py`); on its own, prints the hash of an export folder.
@@ -141,23 +151,25 @@ Framework knowledge (loaded by the AI per Step 1 of [REVIEWER_INSTRUCTIONS.md](.
 -   [examples/examples.json](./examples/examples.json) — worked examples mapped to rules
 -   [docs/AI_Hardware_Design_Review_KnowledgeBase.md](./docs/AI_Hardware_Design_Review_KnowledgeBase.md) — explanations and appendices
 
-Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`) and `tools/kicad-export.py` create it, named after the design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`), so reviews of different designs never mix and nothing needs deleting between them. The export folder always holds the **latest run**. `exports/<design>/history/<timestamp>/` holds a **copy of each run** — exports, images, previews, findings, report and review proof: its report shows that run's images and version, never another run's. Datasheet PDFs are not copied into it. The capture copies its files there when it finishes and `tools/gen_report.py` adds the findings, report and review proof; a new capture also re-checks that the previous run is copied before replacing its files (datasheets you added stay put). `<timestamp>` is when the run was captured: the latest `export_date` in its export JSONs (`YYYYMMDD-HHMM00`). Every export JSON and the findings file carry that `export_date` key in the same format (the DRC export's older `generated` and the findings' `review_date` remain for existing readers). Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
+Design data lives in **one folder per design**, `exports/<design>/`. Live capture (`tools/fusion_export.py`), the KiCad capture (`tools/kicad_capture.py`) and `tools/kicad-export.py` create it, named after the Fusion design minus a trailing `sch` / `brd` (`comet sch` + `comet brd` → `exports/comet/`) or after the KiCad project (`Motor Controller.kicad_pro` → `exports/Motor_Controller/`), so reviews of different designs never mix and nothing needs deleting between them. The export folder always holds the **latest run**. `exports/<design>/history/<timestamp>/` holds a **copy of each run** — exports, images, previews, findings, report and review proof: its report shows that run's images and version, never another run's. Datasheet PDFs are not copied into it. The capture copies its files there when it finishes and `tools/gen_report.py` adds the findings, report and review proof; a new capture also re-checks that the previous run is copied before replacing its files (datasheets you added stay put). `<timestamp>` is when the run was captured: the latest `export_date` in its export JSONs (`YYYYMMDD-HHMM00`). Every export JSON and the findings file carry that `export_date` key in the same format (the DRC export's older `generated` and the findings' `review_date` remain for existing readers). Reviewer-sized copies of the renders go to `exports/<design>/preview/`. A legacy flat `exports/` (e.g. from the manual ULP path) still works.
 
 A live capture's folder name has `_` for every character that isn't a letter, digit, `-` or `_`; its export files keep most of them (a design called `Motor (Left/2)` has the folder `exports/Motor__Left_2_/` and files like `Motor_(Left_2)_sch-thomson-export-sch.json`). Two designs whose names differ only in such characters share a folder name. So does one design before and after such a rename. A capture then leaves the other name's exports alone and warns you; move them to a folder of their own, with the findings and report if those are theirs. Until you do, findings and reports are copied to `history/<timestamp>-review/` without exports, because the folder can't say which design they describe.
 
 **Files shared by all designs** live in `exports/_shared/`:
 
 -   `datasheets/` — one copy of each datasheet, keyed by the part number in its name (`<DeviceType> - <PartNumber> - <Package> - <LCSC>.pdf`). Reviews look here first and save what they fetch here. Two LCSC numbers for one part number count as two parts. The same datasheet in a design's own folder takes precedence for that design. To move datasheets you already have: `python tools/shared_files.py` lists what would move, `--apply` moves it. Nothing is overwritten, and other PDFs (stackups, pinouts) stay with their design. Older findings files still name the old location, and where two designs had the same file under different names, one of the names; re-validating such a file may ask for the citation again.
--   `copper.json` — copper weights for live Fusion captures (the manual ULPs and the KiCad exporter don't read it), e.g. `{"default_oz": 1, "layers": {"Top": 2, "Route2": 4}}`. A `copper.json` in a design's own folder overrides it layer by layer. Each layer takes the first weight found: the design's layer entry, the design's `default_oz`, the shared layer entry, the shared `default_oz`. So leave `default_oz` out of a design's file if the other layers should come from the shared one.
+-   `copper.json` — copper weights for live Fusion captures (the manual ULPs and `kicad-export.py` don't read it; `kicad_capture.py` takes them from the board's stackup), e.g. `{"default_oz": 1, "layers": {"Top": 2, "Route2": 4}}`. A `copper.json` in a design's own folder overrides it layer by layer. Each layer takes the first weight found: the design's layer entry, the design's `default_oz`, the shared layer entry, the shared `default_oz`. So leave `default_oz` out of a design's file if the other layers should come from the shared one.
 
 Design data (in the export folder):
 
--   `<project>-thomson-export-sch.json` — schematic export (Fusion Electronics ULP or `tools/kicad-export.py`)
+-   `<project>-thomson-export-sch.json` — schematic export (Fusion capture or ULP, `tools/kicad_capture.py` or `tools/kicad-export.py`)
 -   `<project>-thomson-export-brd.json` — board export (same source as above)
--   `<project>-thomson-export-stack.json` — layer stack (Fusion `fusion-electronics-stackup.ulp`); copper ordering + used-vs-unused layers
+-   `<project>-thomson-export-stack.json` — layer stack (Fusion capture or `fusion-electronics-stackup.ulp`; `tools/kicad_capture.py`); copper ordering + used-vs-unused layers, and from KiCad the whole physical stackup with copper thickness, dielectrics and design rules
+-   `<project>-thomson-export-erc.json`, `<project>-thomson-export-drc.json` — ERC and DRC results (Fusion capture, or a fresh `kicad-cli` run)
 -   `<project>-img-sch-p<N>.png` — one PNG per schematic sheet at 300 DPI (Fusion `fusion-electronics-images.ulp`)
 -   `<project>-img-silk-top.png`, `<project>-img-silk-bot.png` — silkscreen renders at 1200 DPI
 -   `<project>-img-cu-L<num>-<name>.png` — per-copper-layer renders at 1200 DPI (traces + filled pours + airwires + restrict zones)
+-   From KiCad, the same PNG renders (`-img-sch-p<N>.png`, `-img-silk-top/bot.png`, `-img-cu-L<N>-<layer>.png` with layers numbered top to bottom), plus `-img-3d-top/bottom.png` (3D views); `preview/` holds a reviewer-sized copy of each
 -   `*.pdf` / `*.PDF` — stackup or pinout PDFs for this design, and any datasheet that should override the shared one
 
 Every input above is hard-gated by [validate_findings.py](./tools/validate_findings.py): any file present but not cited in some `evidence[].source` causes review failure, and so does an uncited shared datasheet for a part the design places. The case-insensitive match also catches uppercase `.PDF` / `.PNG`.
@@ -259,7 +271,7 @@ Claude Code is the tested driver for this framework. It reads the exported desig
 
 - Claude Code CLI installed and authenticated - check by running `claude auth status`.
 - ThomsonLint repository cloned locally
-- Design exported from Fusion Electronics or KiCad 9 / 10 — or, for live capture, the design simply **open in Fusion** with the bridge configured (see [Reading from Fusion Electronics](#reading-from-fusion-electronics) below)
+- Design exported from Fusion Electronics or KiCad 9 / 10 — or, for live capture, the design simply **open in Fusion** with the bridge configured (see [Reading from Fusion Electronics](#reading-from-fusion-electronics) below), or a KiCad project with KiCad installed
 
 ### Reading from Fusion Electronics
 
@@ -350,15 +362,21 @@ RUN fusion-electronics-images.ulp                 # PNG renders (run last — it
 
 ### Step 1 (Alternative): Export Design Data from KiCad 9 / 10
 
-If your design is in KiCad 9 or KiCad 10, use the standalone Python exporter instead:
+If your design is in KiCad 9 or KiCad 10, `/design-review path/to/MyProject.kicad_pro` captures it before the review. To capture it yourself:
+
+```bash
+python tools/kicad_capture.py all path/to/MyProject.kicad_pro
+```
+
+It writes everything a Fusion capture does to `exports/<project>/`, keeping the previous run in `history/`: the schematic JSON, with its nets from the schematic's own netlist (so an unrouted, outdated or missing board doesn't matter), and the board JSON; a fresh ERC and DRC (with schematic parity when there is a schematic) from `kicad-cli` (after refilling the zones in memory where `kicad-cli` can; the board is never saved); the stackup from the board's own physical stackup, so copper weight needs no `copper.json`; one PNG per schematic sheet (300 dpi), copper layer (1200 dpi) and silkscreen side, 3D views of both sides, and PNG previews of all of them, in KiCad's built-in colours whatever your editor's theme. It needs `kicad-cli` (on PATH, in the standard install folder, or `KICAD_CLI` / `--kicad-cli`) and reads the saved files only: save in KiCad first. `--no-board` captures the schematic only; `--skip-images` and `--skip-checks` leave out the renders or the ERC / DRC; `--timeout` (or `THOMSONLINT_KICAD_TIMEOUT`) limits each `kicad-cli` call, 600 s by default. Set `THOMSONLINT_KICAD_PROJECT` to the project to leave out the path, here, in `/design-review` and in `run_review.py`.
+
+Without KiCad installed, the standalone exporter writes the two JSON exports only (no ERC / DRC, stackup, renders or history):
 
 ```bash
 python tools/kicad-export.py path/to/MyProject.kicad_pro
 ```
 
-This generates `exports/<project>/<project>-thomson-export-sch.json` and `exports/<project>/<project>-thomson-export-brd.json` (one folder per project). Use `--output <dir>` to specify a different output directory.
-
-The script parses KiCad S-expression files directly — no KiCad installation required, Python 3.6+ standard library only. It auto-detects the board net format (KiCad 9's top-level net table vs. KiCad 10's name-only inline references), handles hierarchical multi-sheet schematics, reads net classes from the project file, and classifies signals (power, ground, clock, differential pairs with interface detection for USB, CAN, Ethernet, HDMI, LVDS, PCIe, SATA, MIPI).
+It writes `exports/<project>/<project>-thomson-export-sch.json` and `-brd.json`; use `--output <dir>` for a different folder. Without `kicad-cli` the schematic's nets come from the board file (`nets_source`), so they lag a schematic edited since, and a project without a board gets none. It parses KiCad S-expression files directly — Python 3.6+ standard library only, and the capture uses the same parser. It auto-detects the board net format (KiCad 9's top-level net table vs. KiCad 10's name-only inline references), handles hierarchical multi-sheet schematics, reads net classes from the project file, and classifies signals (power, ground, clock, differential pairs with interface detection for USB, CAN, Ethernet, HDMI, LVDS, PCIe, SATA, MIPI).
 
 See [KiCad_Review_Guide.md](docs/KiCad_Review_Guide.md) for full details on the KiCad export format.
 
@@ -400,7 +418,7 @@ Then start the review using the project skill:
 
 Claude Code will:
 1. Read [REVIEWER_INSTRUCTIONS.md](./docs/REVIEWER_INSTRUCTIONS.md) (the reviewer procedure) and, per its Step 1, the framework knowledge base — [ontology.json](./ontology/ontology.json), [examples.json](./examples/examples.json), and [AI_Hardware_Design_Review_KnowledgeBase.md](./docs/AI_Hardware_Design_Review_KnowledgeBase.md).
-2. Read the `-sch.json`, `-brd.json`, and `-stack.json` exports, the layer/silk/schematic PNGs, plus the datasheet PDFs
+2. Read the `-sch.json`, `-brd.json`, and `-stack.json` exports, the layer/silk/schematic renders (their `preview/` PNGs), plus the datasheet PDFs
 3. Perform a pre-review assessment and ask for any missing information (datasheets, stackup details, etc.)
 4. Run through all applicable rules and report issues with specific `rule_id` citations, recording datasheet verifications in `verified_checks[]` and design-wide analyses in `cross_checks[]`
 5. Write findings to `exports/<project>-findings.json`, run [validate_findings.py](./tools/validate_findings.py) (mandatory coverage gate), and produce `exports/<project>-review.html` via [gen_report.py](./tools/gen_report.py) (see [Outputs](#outputs))
