@@ -706,6 +706,21 @@ def _via_copper(via, copper):
     return set(copper[min(ends):max(ends) + 1])
 
 
+# KiCad's escapes in a .kicad_pcb's net names (EscapeString): "/VPP/MCLR" is
+# saved as "/VPP{slash}MCLR". The schematic's netlist, the ERC / DRC text and
+# the project's net-class patterns use the plain name, so the board export
+# does too. An unknown {token} stays as it is.
+_NET_ESCAPES = {'slash': '/', 'backslash': '\\', 'lt': '<', 'gt': '>', 'colon': ':',
+                'dblquote': '"', 'quote': "'", 'tab': '\t', 'return': '\n'}
+
+
+def unescape_net(name):
+    """A board-file net name as KiCad shows it: ``{slash}`` -> ``/`` etc."""
+    if not name or '{' not in name:
+        return name
+    return re.sub(r'\{(\w+)\}', lambda m: _NET_ESCAPES.get(m.group(1), m.group(0)), name)
+
+
 def _resolve_net(net_node, name_to_id):
     """Return (net_id, net_name) handling KiCad 9 and KiCad 10 formats.
 
@@ -721,7 +736,7 @@ def _resolve_net(net_node, name_to_id):
     if len(net_node) >= 3 and isinstance(net_node[2], str):
         net_id = _to_int(net_node[1])
         if net_id is not None:
-            return net_id, net_node[2]
+            return net_id, unescape_net(net_node[2])
     # KiCad 9 track/via/zone: 2 elements (net <ordinal>) -- a bare integer id.
     # This MUST be checked before the KiCad 10 name branch: every S-expression
     # atom reaches us as a string, so an ordinal like "185" would otherwise be
@@ -731,7 +746,7 @@ def _resolve_net(net_node, name_to_id):
         return _to_int(net_node[1]), ""
     # KiCad 10: 2 elements (net "name").
     if isinstance(net_node[1], str):
-        name = net_node[1]
+        name = unescape_net(net_node[1])
         return name_to_id.get(name, 0), name
     return 0, ""
 
@@ -755,7 +770,7 @@ def _extract_nets(sexpr):
                 and isinstance(child[2], str)):
             net_id = _to_int(child[1])
             if net_id is not None:
-                net_name = child[2]
+                net_name = unescape_net(child[2])
                 nets[net_id] = net_name
                 if net_name:
                     name_to_id[net_name] = net_id
@@ -770,7 +785,7 @@ def _extract_nets(sexpr):
         if not isinstance(node, list):
             return
         if (len(node) == 2 and node[0] == 'net' and isinstance(node[1], str)):
-            name = node[1]
+            name = unescape_net(node[1])
             if name and name not in name_to_id:
                 name_to_id[name] = next_id[0]
                 nets[next_id[0]] = name
@@ -1077,7 +1092,8 @@ def _extract_zones(sexpr, name_to_id=None):
         net_node = find_one(node, 'net')
         net_id, resolved_name = _resolve_net(net_node, name_to_id or {})
         net_name_node = find_one(node, 'net_name')
-        net_name = net_name_node[1] if net_name_node and len(net_name_node) > 1 else resolved_name
+        net_name = (unescape_net(net_name_node[1]) if net_name_node and len(net_name_node) > 1
+                    else resolved_name)
 
         # Layer(s) - can be single (layer "X") or multiple (layers "X" "Y" ...)
         layer_node = find_one(node, 'layer')
@@ -1418,9 +1434,18 @@ def compute_signal_stats(segments, vias, nets):
 NON_SIGNAL_TYPES = ('mounting_hole', 'antenna', 'test_point', 'fiducial', 'non_electrical')
 
 
+# Where the schematic export's nets came from (its ``nets_source``).
+NETS_FROM_SCHEMATIC = "schematic netlist (kicad-cli sch export netlist)"
+NETS_FROM_BOARD = "board file"
+NETS_NONE = "none: no board, and the schematic netlist needs kicad-cli (tools/kicad_capture.py)"
+
+
 def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
-                         net_classes, sheet_count, pcb_nets_data=None):
-    """Build schematic JSON structure."""
+                         net_classes, sheet_count, pcb_nets_data=None, nets_source=None):
+    """Build schematic JSON structure. ``pcb_nets_data`` is
+    ``{'nets': {id: name}, 'net_pins': {id: [(ref, pin, lib_id[, direction])]}}``,
+    from the board or from the schematic's own netlist; a pin's direction,
+    when given, wins over the symbol library's."""
     data = {
         'thomsonlint_version': VERSION,
         'export_date': export_date(),
@@ -1431,9 +1456,10 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
             'sheets_count': sheet_count,
         },
         'components': components,
+        'nets_source': nets_source or (NETS_FROM_BOARD if pcb_nets_data else NETS_NONE),
     }
 
-    # Build nets from PCB data if available (authoritative netlist)
+    # Nets from the schematic's netlist (a capture) or the board (this script alone)
     nets_list = []
     analysis = {
         'power_nets': [],
@@ -1475,9 +1501,9 @@ def build_schematic_json(project_name, components, lib_pin_types, net_class_map,
             has_power = False
             has_passive = False
 
-            for ref, pad_name, lib_id in pins:
-                direction = 'UNK'
-                if lib_id in lib_pin_types and pad_name in lib_pin_types[lib_id]:
+            for ref, pad_name, lib_id, *given in pins:
+                direction = given[0] if given else 'UNK'
+                if not given and lib_id in lib_pin_types and pad_name in lib_pin_types[lib_id]:
                     direction = lib_pin_types[lib_id][pad_name]
                 pin_list.append({'part': ref, 'pin': pad_name, 'direction': direction})
                 if direction in ('OUT', 'IO'):
@@ -1659,11 +1685,18 @@ def design_key(name):
     return "".join(c if (c.isalnum() or c in "-_") else "_" for c in name) or "design"
 
 
-def build_exports(pro_path, log=sys.stderr):
+def build_exports(pro_path, log=sys.stderr, sch_nets=None):
     """Parse a project and build its exports. Returns a dict: ``base_name``
     (the .kicad_pro's stem), ``sch`` and ``brd`` (the JSON documents, or None
     when the project has no schematic / board), and ``board_data`` (the parsed
-    board, for callers that need more of it, e.g. ``kicad_capture.py``)."""
+    board, for callers that need more of it, e.g. ``kicad_capture.py``).
+
+    ``sch_nets`` (``build_schematic_json``'s ``pcb_nets_data`` shape) are the
+    schematic's own nets, from its netlist (``kicad_capture.py`` has kicad-cli
+    make one): when given, the schematic export takes its nets from them, not
+    from the board, which may be unrouted, out of date or missing. Without
+    them (this script on its own, standard library only) the board's are
+    used, and a project without a board exports no nets, with a warning."""
     project_dir = os.path.dirname(pro_path)
     base_name = os.path.splitext(os.path.basename(pro_path))[0]
 
@@ -1699,13 +1732,23 @@ def build_exports(pro_path, log=sys.stderr):
             sch_path, project_dir, project_name=base_name)
         print(f"  Found {len(sch_components)} components across {sheet_count} sheets", file=log)
 
-        pcb_nets_data = None
-        if board_data:
+        pcb_nets_data, nets_source = None, NETS_NONE
+        if sch_nets is not None:
+            pcb_nets_data, nets_source = sch_nets, NETS_FROM_SCHEMATIC
+        elif board_data:
             net_pins = build_net_pin_mapping(board_data, sch_components)
             pcb_nets_data = {'nets': board_data['nets'], 'net_pins': dict(net_pins)}
+            nets_source = NETS_FROM_BOARD
+            print("  Nets come from the board file: a net renamed in the schematic since the "
+                  "board was updated has the board's name, and an unplaced part has none "
+                  "(tools/kicad_capture.py takes them from the schematic).", file=log)
+        else:
+            print("WARNING: no board, so the schematic export has no nets: not because "
+                  "the schematic has none. tools/kicad_capture.py takes them from the "
+                  "schematic with kicad-cli.", file=log)
         result['sch'] = build_schematic_json(
             project_name, sch_components, lib_pin_types,
-            net_class_map, net_classes, sheet_count, pcb_nets_data)
+            net_class_map, net_classes, sheet_count, pcb_nets_data, nets_source)
 
     if has_pcb and board_data:
         ic_refs = ({c['ref'] for c in sch_components if c['type'] == 'IC'}

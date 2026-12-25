@@ -183,6 +183,22 @@ ROTATION_PCB = """\
 """
 
 
+def test_escaped_net_names_are_unescaped():
+    """KiCad saves "/VPP/MCLR" as "/VPP{slash}MCLR" in the board file; the
+    schematic netlist the capture uses, the ERC / DRC text and the project's
+    net-class patterns have the plain name, so the board export does too."""
+    print("Escaped net names ({slash}):")
+    for kicad, text in ((9, KICAD9_PCB), (10, KICAD10_PCB)):
+        bd = _parse(text.replace('"VCC"', '"/VPP{slash}MCLR"').replace('"GND"', '"A{colon}B{nope}"'))
+        names = sorted(n for n in bd["nets"].values() if n)
+        check(names == ["/VPP/MCLR", "A:B{nope}"], f"KiCad {kicad} net table, got {names}")
+        pads = sorted(p["net_name"] for f in bd["footprints"] for p in f["pads"])
+        check(pads == ["/VPP/MCLR", "A:B{nope}"], f"KiCad {kicad} pads, got {pads}")
+        check([v["net_name"] for v in bd["vias"]] == ["/VPP/MCLR"], f"KiCad {kicad} via")
+        check([z["net_name"] for z in bd["zones"]] == ["A:B{nope}"], f"KiCad {kicad} zone")
+        check(all(s["net_id"] for s in bd["segments"]), f"KiCad {kicad} segments keep their net")
+
+
 def test_pad_transform():
     print("Pad transform (rotation sense, back side):")
     bd = _parse(ROTATION_PCB)
@@ -497,6 +513,9 @@ def test_schematic_only_and_board_only_cli():
                 # No board, no netlist: none invented.
                 check(len(made[kind]["components"]) == 5 and made[kind]["nets"] == [],
                       "parts without nets")
+                # ... and said so, so "no nets" isn't read as a fact (#53).
+                check(made[kind]["nets_source"].startswith("none"),
+                      f"nets_source says none, got {made[kind]['nets_source']}")
             else:
                 check({c["ref"] for c in made[kind]["components"]} == set(_PARTS),
                       "every footprint on the board")
@@ -524,6 +543,7 @@ def test_schematic_and_board_cli():
               "schematic resolves reference, package and DNP")
         check(_pins(sch) == {"GND": [("R1", "2")], "VCC": [("R1", "1")]},
               f"each net names its pins, got {_pins(sch)}")
+        check(sch["nets_source"] == "board file", "on its own, the nets come from the board")
         vcc = next(s for s in board["signals"] if s["name"] == "VCC")
         check(vcc["trace_length_mm"] == 20 and vcc["via_count"] == 1, "CLI writes VCC routing")
 

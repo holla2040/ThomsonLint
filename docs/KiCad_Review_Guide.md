@@ -28,18 +28,18 @@ writes to `exports/<project>/` (the project's name with everything but letters, 
 
 | File | Contents |
 |------|----------|
-| `<project>-thomson-export-sch.json` | schematic (below) |
+| `<project>-thomson-export-sch.json` | schematic (below), with its nets from the schematic's own netlist (`kicad-cli sch export netlist`), whatever state the board is in |
 | `<project>-thomson-export-erc.json` | ERC run by the capture (`kicad-cli sch erc`) |
 | `<project>-thomson-export-brd.json` | board (below) |
 | `<project>-thomson-export-stack.json` | the board's physical stackup (below) |
 | `<project>-thomson-export-drc.json` | DRC run by the capture, with schematic parity (`kicad-cli pcb drc --schematic-parity`) |
 | `<project>-img-sch-p<N>.png` | one per sheet, in page order (KiCad's page numbers; reused sheets once per use), 300 dpi |
 | `<project>-img-cu-L<N>-<layer>.png` | each copper layer with the board outline, `L1` the top (`L1-F_Cu`, `L2-In1_Cu` … ), 1200 dpi |
-| `<project>-img-silk-top.png`, `-silk-bot.png` | silkscreen and outline, black on white |
+| `<project>-img-silk-top.png`, `-silk-bot.png` | silkscreen and outline, black on white, without drill holes |
 | `<project>-img-3d-top.png`, `-3d-bottom.png` | 3D views (`kicad-cli pcb render`) |
 | `preview/<name>.png` | a reviewer-sized copy of every render (findings cite the full-size file) |
 
-Everything is made in a temporary folder first, so a failed capture leaves the previous run as it was. Nothing is written to the project, and the checks never refill zones or save the board.
+Everything is made in a temporary folder first, so a failed capture leaves the previous run as it was. Nothing is written to the project: the board is never saved. Where `kicad-cli` can (KiCad 10), the DRC and the copper renders refill the zones first, in memory (`--refill-zones`, `--check-zones`), so a track added since the last refill shows as it will be poured, not as a clearance error against the old fill. A `kicad-cli` without those options (KiCad 9) can't; the capture then says so, the DRC export has `zones_refilled: false`, and the zones are as last saved: refill them in KiCad (B) and save before capturing. (Like KiCad itself, `kicad-cli` writes a `<project>.kicad_prl` of view settings when the project has none.)
 
 Renders use KiCad's built-in colour theme, not the one set in your editor, so every capture looks alike.
 
@@ -59,7 +59,7 @@ The export also holds the dielectrics (`stackup[]`: material, thickness, εr, lo
 
 ### ERC and DRC
 
-Both run on every capture (`--skip-checks` turns them off) and are written in the shape of the Fusion capture's files: `errors[]` with `code` (KiCad's violation type), `description`, `severity`, `type` (`failure`, `warning`, `airwire` for unconnected items, `consistency` for schematic parity), `state` (`approved` when excluded in KiCad, with its `comment`), the first item's position, and `details[]` / `items[]` naming each item. `ignored_checks[]` lists the checks turned off in the project. The capture prints the counts and, like the Fusion capture, warns about every unexcluded item without stopping. A project with a board but no schematic has its DRC run without schematic parity (`schematic_parity_checked: false`).
+Both run on every capture (`--skip-checks` turns them off) and are written in the shape of the Fusion capture's files: `errors[]` with `code` (KiCad's violation type), `description`, `severity`, `type` (`failure`, `warning`, `airwire` for unconnected items, `consistency` for schematic parity), `state` (`approved` when excluded in KiCad, with its `comment`), the first item's position, and `details[]` / `items[]` naming each item. `ignored_checks[]` lists the checks turned off in the project. The capture prints the counts and, like the Fusion capture, warns about every unexcluded item without stopping. A project with a board but no schematic has its DRC run without schematic parity (`schematic_parity_checked: false`). `zones_refilled` says whether the zones were refilled before the DRC (above).
 
 ### Without KiCad: kicad-export.py
 
@@ -67,7 +67,7 @@ Both run on every capture (`--skip-checks` turns them off) and are written in th
 python tools/kicad-export.py path/to/MyProject.kicad_pro
 ```
 
-writes only `MyProject-thomson-export-sch.json` and `-brd.json` to `exports/<project>/` (`--output <dir>` for another folder), with no history, checks, stackup or renders. Then review with `THOMSONLINT_NO_CAPTURE=1` set, so that `/design-review` uses those files instead of capturing.
+writes only `MyProject-thomson-export-sch.json` and `-brd.json` to `exports/<project>/` (`--output <dir>` for another folder), with no history, checks, stackup or renders. Without `kicad-cli` it can't read the schematic's netlist, so the schematic export takes its nets from the board (`nets_source: "board file"`): a net renamed in the schematic since the board was updated has the board's name, and without a board there are no nets at all (`nets_source` then starts with `none`, and it warns). Then review with `THOMSONLINT_NO_CAPTURE=1` set, so that `/design-review` uses those files instead of capturing.
 
 ### Generate the HTML report
 
@@ -86,7 +86,8 @@ writes `exports/MyProject/MyProject-review.html`, with triage capability (Open/A
 | Section | Contents |
 |---------|----------|
 | `components` | Reference, value, package, type classification, populate flag, custom attributes (Manufacturer, Partnumber, etc.) |
-| `nets` | Net name, class (from project net classes), power/ground/clock/differential flags, voltage guess, pin list with directions |
+| `nets` | Net name, class (from project net classes), power/ground/clock/differential flags, voltage guess, pin list with directions (from each pin's electrical type) |
+| `nets_source` | where `nets` came from: the schematic's own netlist (`kicad_capture.py`), `board file` (`kicad-export.py` alone), or `none: …` (no board and no `kicad-cli`: no nets, which says nothing about the design) |
 | `analysis` | Power nets, ground nets, differential pairs, clock nets, floating inputs, single-pin nets |
 
 ### Board JSON

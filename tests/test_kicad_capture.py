@@ -107,6 +107,34 @@ DRC = {"coordinate_units": "mm", "kicad_version": "10.0.9", "ignored_checks": []
                              "description": "Footprint not in schematic",
                              "items": [{"description": "R9", "pos": {"x": 0, "y": 0}}]}]}
 
+# The schematic's own netlist (kicad-cli sch export netlist --format kicadxml).
+# Its names differ from the board's on purpose: the schematic export must take
+# the schematic's, whatever the board says.
+NETLIST = """<?xml version="1.0" encoding="utf-8"?>
+<export version="E">
+  <components>
+    <comp ref="R1"><value>10k</value><libsource lib="Device" part="R" description=""/></comp>
+    <comp ref="U1"><value>MCU</value><libsource lib="MCU" part="STM32" description=""/></comp>
+  </components>
+  <nets>
+    <net code="1" name="+3V3" class="Default">
+      <node ref="R1" pin="1" pintype="passive"/>
+      <node ref="U1" pin="1" pinfunction="VDD" pintype="power_in"/>
+    </net>
+    <net code="2" name="/EN" class="Default">
+      <node ref="R1" pin="2" pintype="passive"/>
+      <node ref="U1" pin="2" pinfunction="EN" pintype="input"/>
+    </net>
+    <net code="3" name="unconnected-(U1-NC-Pad3)" class="Default">
+      <node ref="U1" pin="3" pinfunction="NC" pintype="output+no_connect"/>
+    </net>
+  </nets>
+</export>
+"""
+
+# What kicad-cli 10's --help lists of the options the capture looks for.
+KICAD10_OPTIONS = ("--refill-zones", "--save-board", "--check-zones")
+
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">'
        '<rect width="200" height="100" fill="#fff"/><text x="5" y="50">%s</text></svg>')
 
@@ -137,8 +165,9 @@ class FakeCli:
     """Writes what kicad-cli would for each command; records the commands."""
 
     def __init__(self, fail=None, sheets=("Demo Board", "Demo Board-Power"),
-                 version="10.0.9", report=None):
+                 version="10.0.9", report=None, options=KICAD10_OPTIONS):
         self.calls = []
+        self.options = options    # what --help lists (KiCad 9: none of them)
         self.fail = fail
         self.sheets = sheets
         self.version = version
@@ -152,12 +181,17 @@ class FakeCli:
         out = Path(args[args.index("-o") + 1]) if "-o" in args else None
         if args[0] == "version":
             return SimpleNamespace(returncode=0, stdout=self.version + "\n", stderr="")
+        if args[-1] == "--help":
+            return SimpleNamespace(returncode=0, stdout="Usage: " + " ".join(
+                f"[{o}]" for o in self.options) + " [--refill-zones-not]\n", stderr="")
         if args[:2] in (["sch", "erc"], ["pcb", "drc"]) and self.report is not None:
             out.write_text(self.report, encoding="utf-8")
         elif args[:2] == ["sch", "erc"]:
             out.write_text(json.dumps(ERC), encoding="utf-8")
         elif args[:2] == ["pcb", "drc"]:
             out.write_text(json.dumps(DRC), encoding="utf-8")
+        elif args[:3] == ["sch", "export", "netlist"]:
+            out.write_text(NETLIST, encoding="utf-8")
         elif args[:3] == ["sch", "export", "svg"]:
             # KiCad's printed numbering ("Id:") contradicts the hierarchy's page
             # numbers here, as when KiCad renumbers repeated pages: KiCad's wins.
@@ -345,8 +379,8 @@ def test_capture_writes_the_fusion_contracts_and_png_renders(tmp_path):
     assert doc["available"] and doc["tool"] == "kicad" and doc["version"] == "B"
     assert doc["name"] == "Demo Board.kicad_sch" and doc["open_in_kicad"] is False
     assert sch["export_date"].endswith(("AM", "PM"))
-    # kicad-cli only ever reads the project.
-    assert all("--save-board" not in c and "--refill-zones" not in c for c in fake.calls)
+    # kicad-cli only ever reads the project: zones are refilled in memory only.
+    assert all("--save-board" not in c for c in fake.calls)
     assert any(c[:2] == ["pcb", "drc"] and "--schematic-parity" in c for c in fake.calls)
     history = list((out / "history").iterdir())
     assert len(history) == 1 and (history[0] / "Demo Board-img-sch-p1.png").is_file()
@@ -376,7 +410,7 @@ def test_a_render_that_cant_be_rasterized_stops_the_capture(tmp_path, monkeypatc
     class Broken(FakeCli):
         def __call__(self, cmd, **kw):
             res = super().__call__(cmd, **kw)
-            if cmd[1:4] == ["pcb", "export", "svg"]:
+            if cmd[1:4] == ["pcb", "export", "svg"] and "-o" in cmd:
                 Path(cmd[cmd.index("-o") + 1]).write_text("not an svg")
             return res
     rc, _ = capture(tmp_path, make_project(tmp_path / "proj"), Broken())
@@ -423,6 +457,111 @@ def test_a_project_without_a_board(tmp_path, capsys):
     assert rc == 0 and "no board" in capsys.readouterr().out
     assert not any(c[0] == "pcb" for c in fake.calls)
     assert (out / "Demo Board-thomson-export-sch.json").is_file()
+    # The nets come from the schematic: no board does not mean no nets (#53).
+    sch = json.loads((out / "Demo Board-thomson-export-sch.json").read_text())
+    assert [n["name"] for n in sch["nets"]] == ["+3V3", "/EN", "unconnected-(U1-NC-Pad3)"]
+    assert sch["analysis"]["power_nets"] == ["+3V3"]
+
+
+@pytest.mark.parametrize("argv", [(), ("--no-board",)])
+def test_schematic_nets_come_from_the_schematic_not_the_board(tmp_path, argv):
+    """The board says VCC / GND; the schematic, renamed since, says +3V3 / /EN:
+    the schematic export follows the schematic, with the pins' own types."""
+    pro = make_project(tmp_path / "proj")
+    fake = FakeCli()
+    rc, out = capture(tmp_path, pro, fake, *argv)
+    assert rc == 0
+    assert any(c[:4] == ["sch", "export", "netlist", "--format"] and "kicadxml" in c
+               for c in fake.calls)
+    sch = json.loads((out / "Demo Board-thomson-export-sch.json").read_text())
+    assert sch["nets_source"] == kc.kx.NETS_FROM_SCHEMATIC
+    nets = {n["name"]: n for n in sch["nets"]}
+    assert set(nets) == {"+3V3", "/EN", "unconnected-(U1-NC-Pad3)"}
+    assert nets["/EN"]["pins"] == [{"part": "R1", "pin": "2", "direction": "PAS"},
+                                   {"part": "U1", "pin": "2", "direction": "IN"}]
+    assert nets["+3V3"]["pins"][1]["direction"] == "PWR"
+    assert nets["unconnected-(U1-NC-Pad3)"]["pins"][0]["direction"] == "OUT"
+    assert sch["analysis"]["single_pin_nets"] == []     # KiCad's unconnected-( nets
+
+
+def test_the_netlist_is_read_with_libraries_and_pin_types():
+    got = kc.parse_netlist(NETLIST)
+    assert got["nets"] == {1: "+3V3", 2: "/EN", 3: "unconnected-(U1-NC-Pad3)"}
+    assert got["net_pins"][1] == [("R1", "1", "Device:R", "PAS"), ("U1", "1", "MCU:STM32", "PWR")]
+    with pytest.raises(Exception):
+        kc.parse_netlist("<export><nets>")
+
+
+def test_an_unreadable_netlist_stops_the_capture_cleanly(tmp_path, capsys):
+    class Bad(FakeCli):
+        def __call__(self, cmd, **kw):
+            res = super().__call__(cmd, **kw)
+            if cmd[1:4] == ["sch", "export", "netlist"]:
+                Path(cmd[cmd.index("-o") + 1]).write_text("<export><nets>")
+            return res
+    rc, _ = capture(tmp_path, make_project(tmp_path / "proj"), Bad())
+    assert rc == 2 and "no readable netlist" in capsys.readouterr().err
+
+
+def test_the_drc_and_copper_renders_refill_zones_in_memory(tmp_path, capsys):
+    pro = make_project(tmp_path / "proj")
+    fake = FakeCli()
+    rc, out = capture(tmp_path, pro, fake)
+    assert rc == 0
+    drc = next(c for c in fake.calls if c[:2] == ["pcb", "drc"] and "-o" in c)
+    assert "--refill-zones" in drc and "--save-board" not in drc
+    svgs = [c for c in fake.calls if c[:3] == ["pcb", "export", "svg"] and "-o" in c]
+    assert svgs and all("--check-zones" in c for c in svgs)
+    assert json.loads((out / "Demo Board-thomson-export-drc.json").read_text())["zones_refilled"]
+    assert "no --refill-zones" not in capsys.readouterr().err
+
+
+def test_a_kicad_cli_that_cant_refill_zones_says_so(tmp_path, capsys):
+    """KiCad 9: no --refill-zones or --check-zones. Read from --help, not
+    from the version number; "--refill-zones-not" in the help is no match."""
+    pro = make_project(tmp_path / "proj")
+    fake = FakeCli(version="9.0.7", options=("--save-board",))
+    rc, out = capture(tmp_path, pro, fake)
+    assert rc == 0
+    assert not any("--refill-zones" in c or "--check-zones" in c for c in fake.calls)
+    doc = json.loads((out / "Demo Board-thomson-export-drc.json").read_text())
+    assert doc["zones_refilled"] is False and doc["results_current"] is True
+    assert "no --refill-zones" in capsys.readouterr().err
+
+
+def test_a_failing_help_means_no_refill_and_the_capture_goes_on(tmp_path, capsys):
+    class NoHelp(FakeCli):
+        def __call__(self, cmd, **kw):
+            if cmd[-1] == "--help":
+                self.calls.append(cmd[1:])
+                return SimpleNamespace(returncode=1, stdout="", stderr="unknown option")
+            return super().__call__(cmd, **kw)
+    rc, out = capture(tmp_path, make_project(tmp_path / "proj"), NoHelp())
+    assert rc == 0
+    assert json.loads((out / "Demo Board-thomson-export-drc.json").read_text())[
+        "zones_refilled"] is False
+
+
+def test_help_printed_to_stderr_still_counts():
+    def runner(cmd, **kw):
+        return SimpleNamespace(returncode=0, stdout="", stderr="Usage: [--refill-zones]")
+    assert kc.KiCadCli("kicad-cli", runner).has_option("--refill-zones", "pcb", "drc")
+
+
+def test_zones_are_not_asked_about_when_nothing_uses_them(tmp_path, capsys):
+    fake = FakeCli(options=())
+    rc, _ = capture(tmp_path, make_project(tmp_path / "proj"), fake, "--skip-checks",
+                    verb="brd")
+    assert rc == 0 and not any(c[-1] == "--help" for c in fake.calls)
+    assert "no --refill-zones" not in capsys.readouterr().err
+
+
+def test_silkscreen_views_leave_out_the_drill_holes():
+    plan = {suffix: extra for suffix, _, extra in kc.board_plan(["F.Cu", "B.Cu"])}
+    for side in ("top", "bot"):
+        extra = plan[f"-img-silk-{side}.png"]
+        assert extra[extra.index("--drill-shape-opt") + 1] == "0"
+    assert plan["-img-cu-L1-F_Cu.png"] == []
 
 
 def _hier(root: Path, sheets: dict, root_page="1"):
@@ -505,7 +644,7 @@ def test_printed_page_numbers_need_not_run_from_one(tmp_path):
 def test_renders_use_kicads_own_colours_not_the_designers_theme(tmp_path):
     fake = FakeCli()
     rc, _ = capture(tmp_path, make_project(tmp_path / "proj"), fake)
-    exports = [c for c in fake.calls if "export" in c and "svg" in c]
+    exports = [c for c in fake.calls if "export" in c and "svg" in c and "--help" not in c]
     assert exports and all(c[c.index("--theme") + 1] == "_builtin_default" for c in exports)
 
 
@@ -515,7 +654,7 @@ def test_a_board_without_a_schematic_skips_the_parity_check(tmp_path):
     fake = FakeCli()
     rc, out = capture(tmp_path, pro, fake)
     assert rc == 0
-    drc = next(c for c in fake.calls if c[:2] == ["pcb", "drc"])
+    drc = next(c for c in fake.calls if c[:2] == ["pcb", "drc"] and "-o" in c)
     assert "--schematic-parity" not in drc
     doc = json.loads((out / "Demo Board-thomson-export-drc.json").read_text())
     assert doc["schematic_parity_checked"] is False
@@ -758,7 +897,12 @@ def _real_cli():
 @pytest.mark.kicad_cli
 @pytest.mark.skipif(_real_cli() is None, reason="kicad-cli not installed")
 def test_capture_with_the_real_kicad_cli(tmp_path):
+    import hashlib
     pro = make_project(tmp_path / "proj")
+    def hashes():
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in pro.parent.iterdir() if p.is_file()}
+    before = hashes()
     args = kc.build_args(["all", str(pro), "--render-width", "320", "--render-height", "240",
                           "--brd-dpi", "300"])
     args.exports_root = str(tmp_path / "exports")
@@ -775,3 +919,14 @@ def test_capture_with_the_real_kicad_cli(tmp_path):
         "Demo Board-img-sch-p1.png", "Demo Board-img-sch-p2.png"]
     drc = json.loads((out / "Demo Board-thomson-export-drc.json").read_text())
     assert drc["kicad_version"] and drc["ran_at_capture"] is True
+    # Zones are refilled where kicad-cli can, and only in memory.
+    cli = kc.KiCadCli(_real_cli())
+    assert drc["zones_refilled"] is kc.refills_zones(cli)
+    # Every kicad-cli command writes a .kicad_prl (local view settings) when
+    # there is none, as KiCad does on opening a project: not the capture's doing.
+    after = hashes()
+    assert {k: after[k] for k in before} == before and set(after) - set(before) <= {
+        "Demo Board.kicad_prl"}
+    sch = json.loads((out / "Demo Board-thomson-export-sch.json").read_text())
+    assert sch["nets_source"] == kc.kx.NETS_FROM_SCHEMATIC
+    assert sch["nets"] == []        # the test schematic has no symbols, whatever the board has

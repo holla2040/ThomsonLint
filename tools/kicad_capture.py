@@ -7,7 +7,8 @@ schematic and board renders, the 3D views. Writes the same contracts as
 ``tools/fusion_export.py`` into the same export folder, ``exports/<design>/``,
 with the same run history (``tools/run_history.py``):
 
-    <name>-thomson-export-sch.json     schematic (kicad-export.py's)
+    <name>-thomson-export-sch.json     schematic (kicad-export.py's), with the nets
+                                       from the schematic's own netlist
     <name>-thomson-export-erc.json     ERC, run by this capture
     <name>-thomson-export-brd.json     board (kicad-export.py's)
     <name>-thomson-export-stack.json   stackup from the board's own physical
@@ -21,7 +22,10 @@ with the same run history (``tools/run_history.py``):
     preview/                           reviewer-sized PNGs of all of them
 
 kicad-cli draws the schematic and layers as SVG; PyMuPDF turns each into a PNG
-at the Fusion capture's resolution, and the SVG is not kept.
+at the Fusion capture's resolution, and the SVG is not kept. Where kicad-cli
+can (KiCad 10), the DRC and the copper renders refill the zones in memory
+first (``--refill-zones``, ``--check-zones``; the board is never saved), so they
+don't rest on fills saved before the last edit.
 
 Usage:
 
@@ -53,6 +57,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -195,9 +200,10 @@ class KiCadCli:
         self.runner = runner
         self.timeout = timeout
         self._version = None
+        self._options: dict[tuple[str, ...], str] = {}
         self.hint = ""          # added to every failure (e.g. files from a newer KiCad)
 
-    def run(self, *args: str, what: str) -> str:
+    def run(self, *args: str, what: str, with_stderr: bool = False) -> str:
         cmd = [self.path, *args]
         try:
             res = self.runner(cmd, capture_output=True, text=True,
@@ -211,7 +217,20 @@ class KiCadCli:
             detail = _quiet((res.stderr or "") + "\n" + (res.stdout or ""))
             raise CaptureError(f"kicad-cli failed ({what}, exit {res.returncode})"
                                + (f":\n{detail}" if detail else "") + self.hint)
-        return res.stdout or ""
+        return (res.stdout or "") + ((res.stderr or "") if with_stderr else "")
+
+    def has_option(self, option: str, *command: str) -> bool:
+        """Whether ``kicad-cli <command>`` takes ``option``, from its --help
+        (asked once per command): options come with KiCad versions, and a
+        version number would have to be kept up to date by hand."""
+        if command not in self._options:
+            try:
+                self._options[command] = self.run(*command, "--help", with_stderr=True,
+                                                  what=f"{' '.join(command)} --help")
+            except CaptureError:
+                self._options[command] = ""
+        return re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])",
+                         self._options[command]) is not None
 
     def version(self) -> str:
         if self._version is None:
@@ -622,10 +641,12 @@ def erc_doc(report: dict) -> dict:
     return _check_doc(report, "kicad-cli sch erc (run by this capture)", errors)
 
 
-def drc_doc(report: dict, parity: bool = True) -> dict:
+def drc_doc(report: dict, parity: bool = True, zones_refilled: bool = True) -> dict:
     """kicad-cli's DRC JSON in the shape of Fusion's ``-thomson-export-drc.json``:
     violations, unconnected items (``type: airwire``) and schematic parity
-    (``type: consistency``)."""
+    (``type: consistency``). ``zones_refilled`` is False when kicad-cli could
+    not refill the zones first: errors around a zone may then come from fills
+    saved before the last edit."""
     scale = _UNIT_MM.get(report.get("coordinate_units", "mm"), 1.0)
     errors = ([_violation(v, scale) for v in report.get("violations") or []]
               + [_violation(v, scale, "airwire") for v in report.get("unconnected_items") or []]
@@ -635,6 +656,7 @@ def drc_doc(report: dict, parity: bool = True) -> dict:
     doc["airwire_count"] = sum(e["type"] == "airwire" for e in errors)
     # False for a board without a schematic: no parity items means not checked.
     doc["schematic_parity_checked"] = parity
+    doc["zones_refilled"] = zones_refilled
     return doc
 
 
@@ -662,7 +684,17 @@ def report_checks(label: str, doc: dict) -> None:
         print(warning, file=sys.stderr)
 
 
-def run_check(cli: KiCadCli, kind: str, source: Path, tmp: Path) -> dict:
+def refills_zones(cli: KiCadCli) -> bool:
+    """Whether this kicad-cli can refill the zones for the DRC and the copper
+    renders. Both refill in memory only: the board is saved only with
+    ``--save-board``, which is never passed (verified on KiCad 10.0.9: the
+    project's files are byte-identical after a capture). KiCad 9 has neither."""
+    return (cli.has_option("--refill-zones", "pcb", "drc")
+            and cli.has_option("--check-zones", "pcb", "export", "svg"))
+
+
+def run_check(cli: KiCadCli, kind: str, source: Path, tmp: Path,
+              refill: bool = False) -> dict:
     report = tmp / f"{kind}.json"
     if kind == "erc":
         cli.run("sch", "erc", "--format", "json", "--severity-all", "--units", "mm",
@@ -671,11 +703,52 @@ def run_check(cli: KiCadCli, kind: str, source: Path, tmp: Path) -> dict:
         # Parity needs the schematic; a board-only project has none to compare.
         parity = ["--schematic-parity"] if source.with_suffix(".kicad_sch").is_file() else []
         cli.run("pcb", "drc", "--format", "json", "--severity-all", "--units", "mm",
-                *parity, "-o", str(report), str(source), what="DRC")
+                *parity, *(["--refill-zones"] if refill else []),
+                "-o", str(report), str(source), what="DRC")
     try:
         return json.loads(report.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:    # ValueError: bad JSON or UTF-8
         raise CaptureError(f"kicad-cli wrote no readable {kind.upper()} report: {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Schematic nets
+# ---------------------------------------------------------------------------
+
+def parse_netlist(xml_text: str) -> dict:
+    """KiCad's XML netlist (``sch export netlist --format kicadxml``) as
+    ``kicad-export.py``'s ``build_schematic_json`` takes nets:
+    ``{'nets': {code: name}, 'net_pins': {code: [(ref, pin, lib_id, direction)]}}``.
+    The direction is the pin's electrical type (``input``, ``power_in`` …;
+    ``+no_connect`` marks a pin with a no-connect flag)."""
+    root = ET.fromstring(xml_text)
+    libs = {}
+    for comp in root.iter("comp"):
+        src = comp.find("libsource")
+        if src is not None and src.get("lib") and src.get("part"):
+            libs[comp.get("ref")] = f"{src.get('lib')}:{src.get('part')}"
+    nets, net_pins = {}, {}
+    for i, net in enumerate(root.iter("net"), 1):
+        code = kx._to_int(net.get("code")) or i
+        nets[code] = net.get("name") or ""
+        net_pins[code] = [
+            (n.get("ref"), n.get("pin"), libs.get(n.get("ref"), ""),
+             kx.PIN_DIR_MAP.get((n.get("pintype") or "").split("+")[0], "UNK"))
+            for n in net.iter("node")]
+    return {"nets": nets, "net_pins": net_pins}
+
+
+def schematic_nets(cli: KiCadCli, sch: Path) -> dict:
+    """The schematic's own nets, from kicad-cli's netlist: what the schematic
+    says, whatever state the board is in (unrouted, out of date, missing)."""
+    with tempfile.TemporaryDirectory(prefix="thomsonlint-kicad-net-") as tmpname:
+        out = Path(tmpname) / "netlist.xml"
+        cli.run("sch", "export", "netlist", "--format", "kicadxml", "-o", str(out), str(sch),
+                what="schematic netlist")
+        try:
+            return parse_netlist(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError, ET.ParseError) as exc:
+            raise CaptureError(f"kicad-cli wrote no readable netlist: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -776,7 +849,10 @@ def svg_to_png(src: Path, dst: Path, dpi: int) -> None:
     one kind of image. The SVG itself is not kept."""
     import pymupdf      # requirements.txt; imported here so the JSON-only verbs don't need it
     try:
-        with pymupdf.open(src) as doc:
+        # From memory: opened by path, PyMuPDF holds a broken file open for as
+        # long as the exception lives, and on Windows the temporary folder
+        # then can't be removed ("WinError 32" instead of this message).
+        with pymupdf.open(stream=src.read_bytes(), filetype="svg") as doc:
             doc[0].get_pixmap(dpi=dpi, alpha=False).save(dst)
     except Exception as exc:    # PyMuPDF raises its own types; MemoryError on a huge board
         raise CaptureError(f"could not turn {src.name} into a PNG at {dpi} dpi: {exc}; "
@@ -814,24 +890,29 @@ def board_plan(copper: list[str]) -> list[tuple[str, list[str], list[str]]]:
     """(file suffix, layers, extra options) for each board image. Copper layers
     are numbered by their place in the stack, top first (Fusion's are by layer
     number), in KiCad's built-in colours (``THEME``). The silkscreen views are
-    black on white (KiCad's silk yellow is barely visible on white). The same
+    black on white (KiCad's silk yellow is barely visible on white), without
+    drill holes, which black-and-white would fill like ink. The same
     set as the Fusion capture: no fab-layer view, which would need adding to
     both."""
     plan = [(f"-img-cu-L{i}-{safe_name(layer)}.png", [layer, "Edge.Cuts"], [])
             for i, layer in enumerate(copper, 1)]
-    plan += [("-img-silk-top.png", ["F.Silkscreen", "Edge.Cuts"], ["--black-and-white"]),
-             ("-img-silk-bot.png", ["B.Silkscreen", "Edge.Cuts"], ["--black-and-white"])]
+    silk = ["--black-and-white", "--drill-shape-opt", "0"]
+    plan += [("-img-silk-top.png", ["F.Silkscreen", "Edge.Cuts"], silk),
+             ("-img-silk-bot.png", ["B.Silkscreen", "Edge.Cuts"], silk)]
     return plan
 
 
 def images_board(cli: KiCadCli, pcb: Path, name: str, copper: list[str], tmp: Path,
-                 render_size: tuple[int, int], dpi: int = BRD_DPI) -> list[Path]:
+                 render_size: tuple[int, int], dpi: int = BRD_DPI,
+                 refill: bool = False) -> list[Path]:
+    """``refill``: refill the zones in memory first (``--check-zones``)."""
     made = []
     for suffix, layers, extra in board_plan(copper):
         dst = tmp / f"{name}{suffix}"
         svg = dst.with_suffix(".svg")
         cli.run("pcb", "export", "svg", "--mode-single", "--layers", ",".join(layers),
                 "--page-size-mode", "2", "--exclude-drawing-sheet", "--theme", THEME, *extra,
+                *(["--check-zones"] if refill else []),
                 "-o", str(svg), str(pcb), what=f"board SVG export of {', '.join(layers)}")
         svg_to_png(svg, dst, dpi)
         svg.unlink()
@@ -896,14 +977,28 @@ def capture(args: argparse.Namespace, cli: KiCadCli) -> Path:
         print("note: KiCad has this project open. kicad-cli reads the saved files, so "
               "edits not saved there are not in this capture.", file=sys.stderr)
 
+    # The schematic's nets come from its own netlist, not the board's (#53).
+    sch_nets = (schematic_nets(cli, sch)
+                if want_sch and args.verb != "images" and sch.is_file() else None)
     print(f"Reading {name} ...", flush=True)
     with contextlib.redirect_stderr(io.StringIO()):    # the parser's progress lines
-        built = kx.build_exports(str(pro), log=io.StringIO())
+        built = kx.build_exports(str(pro), log=io.StringIO(), sch_nets=sch_nets)
     has_board = built["brd"] is not None
     if want_brd and not has_board:
         print("design has no board — board pass skipped (no board JSON, stackup, "
               "DRC or board images)")
         want_brd = False
+
+    # Only when the DRC or the copper renders will run.
+    zones_used = want_brd and (
+        (args.verb != "images" and not args.skip_checks)
+        or (args.verb in ("images", "all") and not args.skip_images))
+    refill = zones_used and refills_zones(cli)
+    if zones_used and not refill:
+        print(f"note: kicad-cli {cli.version()} has no --refill-zones / --check-zones, so "
+              "the DRC and the copper renders use the zone fills last saved in KiCad. "
+              "Refill them there (B) and save before capturing, or use a newer KiCad.",
+              file=sys.stderr)
 
     out.mkdir(parents=True, exist_ok=True)
     # Before anything is made: a bad copper.json stops the capture here.
@@ -928,7 +1023,8 @@ def capture(args: argparse.Namespace, cli: KiCadCli) -> Path:
             files += [(Path(f"{name}-thomson-export-brd.json"), doc),
                       (Path(f"{name}-thomson-export-stack.json"), stack)]
             if not args.skip_checks:
-                drc = drc_doc(run_check(cli, "drc", pcb, tmp), parity=sch.is_file())
+                drc = drc_doc(run_check(cli, "drc", pcb, tmp, refill=refill),
+                              parity=sch.is_file(), zones_refilled=refill)
                 files.append((Path(f"{name}-thomson-export-drc.json"), drc))
                 report_checks("DRC", drc)
         # Renders only with 'images' and 'all', as in fusion_export: those verbs
@@ -940,7 +1036,8 @@ def capture(args: argparse.Namespace, cli: KiCadCli) -> Path:
             if want_brd:
                 copper = [e["layer_name"] for e in stack["copper_stack"]]
                 images += images_board(cli, pcb, name, copper, tmp,
-                                       (args.render_width, args.render_height), args.brd_dpi)
+                                       (args.render_width, args.render_height), args.brd_dpi,
+                                       refill=refill)
 
         # Everything is made: now replace the previous run.
         writes = f"{name}-thomson-export-{'sch' if sch.is_file() else 'brd'}.json"
