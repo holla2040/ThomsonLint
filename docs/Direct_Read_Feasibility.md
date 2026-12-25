@@ -111,11 +111,11 @@ The guaranteed post-`RUN` latch disappears with the `RUN`s themselves, and
 | `all_layers[]` | `electronics.Layer` (`number`, `name`, `used`, `visible`) + the `IsCopperLayer` port | verified (with the `used` caveat above) |
 | `copper_stack[]` physical order | same `CopperRank` logic, client-side | port |
 | `board_description` | `electronics.Board.description` | field verified (empty on test design) |
-| per-layer thickness / material | not exposed — **same gap the ULP has** (.dru not reachable); no regression. Re-checked 2026-12-09 on 2707.1.23 Insider: no electronics_read entity and no `adsk.electron` member carries copper thickness or design rules (issue #36). Copper weight now comes from a designer-written `copper.json`, in the export folder or `exports/_shared/` (issue #47), → `copper_stack[].copper_oz` + `copper_weight_source` | parity; Autodesk API request |
+| per-layer thickness / material | not exposed — **same gap the ULP has** (.dru not reachable); no regression. Re-checked 2026-12-09 on 2707.1.23: no electronics_read entity and no `adsk.electron` member carries copper thickness or design rules (issue #36). Copper weight now comes from a designer-written `copper.json`, in the export folder or `exports/_shared/` (issue #47), → `copper_stack[].copper_oz` + `copper_weight_source` | parity; Autodesk API request |
 
 ### DRC results (`-thomson-export-drc.json`) — new, no ULP counterpart
 
-Added 2026-10-30, verified on Fusion Insider 2707.0.73 (preview API).
+Added 2026-10-30, verified on Fusion 2707.0.73 (preview API).
 
 | Output | MCP source | Status |
 |---|---|---|
@@ -127,17 +127,17 @@ must cite it when present.
 
 ## Gaps
 
-> **Status on Fusion Insider 2707.0.73 (2026-10-30).** That build adds
+> **Status on Fusion 2707.0.73 (2026-10-30).** That build adds
 > `electronics.Error` as an exported capability (DRC results, above) and a
 > preview write API (setters plus `EcadDrawing.executeCommands`). Neither
-> closes a gap below. Gaps 1–6 were **not re-checked on Insider** — whether
+> closes a gap below. Gaps 1–6 were **not re-checked on that build** — whether
 > `NetClass.clearance`, the active variant, etc. are now readable over MCP is
 > unknown. Gap 7 was re-checked on 2707.1.13 (2026-11-24): airwire rows still
 > read `type: 4`. The exporter now names a row "airwire" from its description
 > (`drc_type_name` in `tools/fusion_export.py`) and uses the schema's enum
 > only for other rows.
 
-> **Status on Fusion Insider 2707.1.23 (2026-12-01).** Gaps 1, 2 and 5 are
+> **Status on Fusion 2707.1.23 (2026-12-01).** Gaps 1, 2 and 5 are
 > closed by new row fields, gap 6 has a second route, gap 7 is explained, and
 > `electronics.Attribute` is gone. See "Fusion 2707.1.23" at the end of this
 > file. The numbered text below describes the earlier builds.
